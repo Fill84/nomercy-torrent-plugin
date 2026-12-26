@@ -4,6 +4,18 @@ Read this first, update it last. Nothing else decides what happens next.
 
 ## Current
 
+**27 December 2026: no challenge clears in the server's browser — measured, and it is the server's start
+that does it.** Stoney's word of 26 December 2026: the challenge solver does not work. Reproduced with the
+server's own `HiddenChrome.cs` (`dev`) compiled into a probe. Started with `--remote-debugging-port=0`,
+Chrome sets `navigator.webdriver`, and the challenge on 1337x and on EZTV stays for the whole wait and the
+reload. With a named port and everything else the same, the server's page set-up included, 1337x, EZTV and
+TorrentBay clear in five to seven seconds with a `cf_clearance`. `docs/07-solver.md` § The server's browser
+says it is automated. Nothing in the plugin is at fault and nothing in it changed: the start arguments are
+the host's, so this is asked of the media server, **and that issue is not filed yet — it waits on the
+owner's word.** On beast-unit there is still no Chrome where the server looks (read there the same day:
+plugin 0.8.5, no `Program Files\Google\Chrome`, `NOMERCY_CHROME_PATH` not set), so there every source
+behind a challenge is off and the Sources page says so.
+
 **16 October 2026: `S17` — the plugin finished, on the owner's word that day.** `SPRINTS.md` § S17.
 Media-server #599 and #600 are closed, so `S15-04` is unblocked. `S17-02` is done and
 `feat/replace-delivered` is merged into master. `S17-03`, `S17-04` and `S17-05` are done (20 October 2026):

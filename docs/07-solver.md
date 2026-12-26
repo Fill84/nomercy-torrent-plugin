@@ -59,6 +59,37 @@ answer (below). NoMercy-Entertainment/nomercy-media-server#597 asks for them in 
 Measured: headless Chrome does not pass a managed challenge. Every gated source returns the
 interstitial forever.
 
+## The server's browser says it is automated, and no challenge clears in it
+
+**Open, and the server's to change.** Stoney's word of 26 December 2026 was that the solver does not
+work, and it does not. Measured on 27 December 2026 with Chrome 159 on Windows, against the catalogue's
+own addresses, with the server's start (`HiddenChrome.cs` of media-server `dev`, compiled as it stands
+into a probe) and the server's page set-up:
+
+| Chrome started with | Page | `navigator.webdriver` | What the challenge did |
+| --- | --- | --- | --- |
+| `--remote-debugging-port=0`, the server's | the server's set-up | `true` | 1337x still there after 45 seconds, a reload and 45 more; EZTV the same after 25 and 25 |
+| `--remote-debugging-port=0`, the server's | nothing set | `true` | 1337x still there after 30 seconds, a reload and 30 more |
+| `--remote-debugging-port=9347` | nothing set | `false` | 1337x cleared in 6 seconds, with a `cf_clearance` |
+| `--remote-debugging-port=9347` | the server's set-up | `false` | 1337x cleared in 5 seconds, EZTV in 6, TorrentBay in 7, each with a `cf_clearance`; SceneSource put up no challenge that minute |
+
+The port is the one thing that differs between the rows that clear and the rows that do not: the same
+hidden desktop, the same other arguments, a fresh profile each time. Started on port nought, Chrome sets
+`navigator.webdriver`; the challenge then does not clear by itself but puts up a "Verify you are human"
+box and waits for a click nobody makes. The plugin's own browser named its port, which is why every
+measurement before `S16-06` cleared.
+
+- **The plugin cannot change this.** `PluginBrowserOptions` carries a timeout, a user agent, a referer
+  and a locale; how Chrome is started is the host's. Nothing in `BrowserSolver`, `HostTabs` or the
+  manifest is at fault, and nothing in them changed.
+- **The server's page set-up is not in the way.** With a named port the challenge clears with the
+  language header set and every request outside the manifest aborted, `brunhild.challenges.cloudflare.com`
+  and a `data:` address among them. The manifest needs no host added.
+- **What it costs until the server names a port.** On a server that has a Chrome, every source behind a
+  challenge — 1337x, TorrentBay, EZTV, SceneSource, PreDB's search — waits out its challenge and is
+  reported as not cleared. The sources that are not behind one answer as before.
+- **Not measured:** Linux. The server starts Chrome with the same arguments there.
+
 ## The browser
 
 - The host's, one per plugin: started on the first page a plugin opens, stopped when the last page is
