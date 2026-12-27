@@ -4003,6 +4003,56 @@ take the open hash is a torrent the owner added by hand, which is the shortest w
 line; the pack of `CycleOptions.OpenHashes`' remark needs a multi-file swarm the engine narrows, which
 `RealSwarm` does not make.
 
+## S18 · The challenge solved from the plugin, and the sources that had gone quiet
+
+**The owner's word, 27 December 2026:** it is solved from the plugin, not asked of the server; the plugin
+works again on every server, the owner's included; a release follows once it does.
+
+**Facts read on 27 December 2026**, so they are not looked for again:
+
+- beast-unit's own record (`torrent-downloader.sqlite`, `source_reports`): 1337x, EZTV, TorrentBay and
+  SceneSource skipped for want of a Chrome; PreDB's feed and TorrentDownloads answering a challenge though
+  the catalogue called them plain; TorrentGalaxy, LimeTorrents and The Pirate Bay answering nought rows.
+  Names came from srrDB and PreDB.net only.
+- The server's browser starts Chrome with `--remote-debugging-port=0`; `navigator.webdriver` is then true
+  and no challenge clears. On a named port it clears. A Chrome on a named port writes no port file, and
+  answers `GET /json/version` on that port with its WebSocket address.
+- `--headless=new` does not clear a challenge. A real window placed off the screen does, and the taskbar
+  shows a button for it.
+- `IPluginContext.Process` is in the server since 21 September 2026: the manifest names `process.spawn`,
+  the owner approves the capability, and a grant of kind `capability.process.spawn` holds the exact path of
+  the file; `SpawnAsync` finds it by its file name. The server starts it with no shell, output redirected,
+  and nothing around it. `IPluginGrants.RequestAsync` takes any kind.
+- `https://www.scnsrc.me/wp-json/wp/v2/posts` answers a plain request, six times of six; with `_fields=`
+  it was challenged three times of three. TorrentGalaxy's search answers a 374-byte page that sets
+  `tgok=1` and reloads; sent that cookie it answers the listing.
+- The contract floats on `12.*` and resolved 12.15.0, which put `HandleWithAccess` on the hub; the test
+  project did not compile until `FakeHub` carried it.
+
+## S18-01 · A Chrome of the plugin's own
+
+**As done** (27 December 2026): `Solver/OwnChrome.cs`, `OwnChromeTabs.cs`, `DevTools/`, `ChromeGrant.cs`,
+`ChallengeBrowser.cs`; `Chain` holds the composite; `plugin.json` names `process.spawn`. `BrowserSolver` is
+unchanged. Tests against a scripted socket and a fake process, and then the shipped code against a real
+Chrome (`docs/07-solver.md` § The shipped code against a real Chrome), which is what found the port file
+the first build waited for. After the security read: no downloads, no clearance kept under another host,
+the control channel only at `ws://127.0.0.1` on the port asked, an installed browser before the old copy.
+On the owner's word the same day, any browser of the Chrome family: Chrome, Edge, Brave, Chromium, on
+Windows, Linux and macOS; Chrome, Edge and Brave measured clearing. Not measured: Linux and macOS.
+
+## S18-02 · Three sources read without a browser
+
+**As done** (27 December 2026): kind `wp-posts` and `WpPostsReader` for SceneSource; a `cookie` on a
+catalogue entry, sent by `ChallengeAwareFetch` in one header with a clearance; TorrentGalaxy's cookie page
+is an `UnreadableAnswerException` with a sentence; TorrentDownloads is gated. Five captures of that day in
+`tests/fixtures/`. `docs/05-sources.md`, `docs/10-known-failures.md` C8.
+
+## S18-03 · The version, and seen on beast-unit
+
+0.8.6. The update loads disabled until the owner approves it again (`process.spawn`), and the owner
+approves one browser file (on beast-unit: Brave). **Done when** a run on beast-unit clears a challenge in
+the plugin's own browser and a source behind one gives rows.
+
 ## What is not this repository's, and is written down so it is not looked for here again
 
 None of these has a fix that belongs in this plugin.

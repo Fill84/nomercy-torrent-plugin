@@ -4,17 +4,46 @@ Read this first, update it last. Nothing else decides what happens next.
 
 ## Current
 
-**27 December 2026: no challenge clears in the server's browser — measured, and it is the server's start
-that does it.** Stoney's word of 26 December 2026: the challenge solver does not work. Reproduced with the
-server's own `HiddenChrome.cs` (`dev`) compiled into a probe. Started with `--remote-debugging-port=0`,
-Chrome sets `navigator.webdriver`, and the challenge on 1337x and on EZTV stays for the whole wait and the
-reload. With a named port and everything else the same, the server's page set-up included, 1337x, EZTV and
-TorrentBay clear in five to seven seconds with a `cf_clearance`. `docs/07-solver.md` § The server's browser
-says it is automated. Nothing in the plugin is at fault and nothing in it changed: the start arguments are
-the host's, so this is asked of the media server, **and that issue is not filed yet — it waits on the
-owner's word.** On beast-unit there is still no Chrome where the server looks (read there the same day:
-plugin 0.8.5, no `Program Files\Google\Chrome`, `NOMERCY_CHROME_PATH` not set), so there every source
-behind a challenge is off and the Sources page says so.
+**27 December 2026: `S18` — challenges are solved in a Chrome the plugin starts itself, and three sources
+are read again without a browser. On the owner's word that day: it is solved from the plugin, not asked of
+the server, and a release follows once it works.** `SPRINTS.md` § S18.
+
+What started it: Stoney's word of 26 December 2026 that the challenge solver does not work. Read on
+beast-unit on 27 December (plugin 0.8.5, server 0.1.771): 7 of the 13 asked sources gave nothing, 3
+episodes were searched for every hour and never found (South Park S15E12 after 1,501 searches, 12 12 12
+S01E08 after 52), and since 19 November not one grab had come from TorrentBay, 1337x or EZTV — TorrentBay
+had given 28 in November before that day.
+
+- **The cause for the challenge** (`docs/07-solver.md`): the server's browser starts Chrome on debugging
+  port 0, Chrome then sets `navigator.webdriver`, and no challenge clears. On a named port it clears in
+  five to seven seconds. beast-unit has no Chrome where the server looks in any case.
+- **`S18-01`, done:** the plugin starts a Chrome of its own through `IPluginContext.Process`
+  (`process.spawn`), on a named free port, as a real window placed off the screen, and speaks the DevTools
+  protocol to it itself (`Solver/OwnChrome.cs`, `OwnChromeTabs.cs`, `DevTools/`, `ChromeGrant.cs`,
+  `ChallengeBrowser.cs`). The server's browser is the fallback where no Chrome is approved. Measured with
+  the shipped code against a real Chrome 159: TorrentBay, EZTV, 1337x, TorrentDownloads and PreDB's search
+  each cleared in 4 to 7 seconds, and the clearance then read the same address over a plain request.
+- **`S18-02`, done:** SceneSource is read through its WordPress JSON address, which no challenge stands
+  before (kind `wp-posts`); TorrentGalaxy is sent the cookie its own page asks for, and that page is a
+  failure with a sentence instead of nought rows; TorrentDownloads is marked gated.
+- **Any browser of the Chrome family** (the owner's word the same day: "gebruik gewoon de browser(s) die
+  beschikbaar zijn"): Chrome, Edge, Brave or Chromium, on Windows, Linux and macOS. Chrome, Edge and Brave
+  were each measured clearing TorrentBay's challenge started the plugin's way. beast-unit has Brave
+  159.1.101.68 in `Program Files` and no Chrome or Edge.
+- **After the security read:** the plugin's browser may download nothing, a clearance is never kept under
+  another host than the one asked, the control channel's address must be `ws://127.0.0.1` on the port
+  asked, and an installed browser is preferred to the plugin's old Chrome copy, which gets no updates.
+- **What it costs the owner:** the manifest names `process.spawn`, so the update loads disabled until it is
+  approved again, and the owner approves one browser file (on beast-unit: Brave). While a challenge is
+  solved the taskbar shows a browser button.
+- **Not measured:** Linux and macOS. On Linux the own browser is used only where the server has a
+  `DISPLAY`.
+- **Open, each its own slice:** the clearance pass's journal line says "cleared without a cookie" for a
+  host whose solve failed (as it did before this slice); `RarestFirstTests.WhatIsAskedForFirstIsWhatThe
+  FewestPeersHave` fails now and then in a full run on a loaded machine and passes alone (6 of 6);
+  TorrentGalaxy's cookie page does not sit the indexer out for the rest of the run; EZTV has a JSON
+  address by IMDb id that no challenge stands before, and the plugin holds no IMDb id to ask it with.
+- **Current:** `S18-03`, the version (0.8.6) and seen on beast-unit.
 
 **16 October 2026: `S17` — the plugin finished, on the owner's word that day.** `SPRINTS.md` § S17.
 Media-server #599 and #600 are closed, so `S15-04` is unblocked. `S17-02` is done and
