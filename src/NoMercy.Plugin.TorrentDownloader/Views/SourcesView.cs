@@ -1,6 +1,7 @@
 using System.Globalization;
 using NoMercy.Plugin.TorrentDownloader.Configuration;
 using NoMercy.Plugin.TorrentDownloader.Core.Sources;
+using NoMercy.Plugin.TorrentDownloader.Hosting;
 using NoMercy.PluginSdk.Abstractions;
 
 namespace NoMercy.Plugin.TorrentDownloader.Views;
@@ -56,6 +57,12 @@ public static class SourcesView
 {
     public const string TableId = "sources";
 
+    /// <summary>What the row of a source says while the sources behind a challenge are off.</summary>
+    public const string OffNow = "Off: see the line above the table.";
+
+    /// <summary>What the row of a source says that was skipped the last time because no browser was there.</summary>
+    public const string Skipped = "Skipped: no browser was there to solve its challenge.";
+
     public static PluginView Render(
         IReadOnlyList<SourceReport> sources,
         DateTimeOffset now,
@@ -98,7 +105,9 @@ public static class SourcesView
 
                             // Its own words, or nothing at all. A site that
                             // answered and had nothing to give is working.
-                            ["refusal"] = IsOff(source.Name, browserOff) ? browserOff!.Why : source.Refusal ?? string.Empty,
+                            // A source that is off points at the one line that says why, above the
+                            // table, rather than saying it again on every row and under the table.
+                            ["refusal"] = IsOff(source.Name, browserOff) ? OffNow : Shown(source.Refusal),
                             ["next"] = Next(source, now),
                         }),
                     "No source has been asked yet.",
@@ -152,6 +161,24 @@ public static class SourcesView
             Layout = PluginLayout.Wide,
             Components = [.. page],
         };
+    }
+
+    /// <summary>
+    /// A refusal as this page shows it: the site's own words, but a kept skip for want of a browser in a few.
+    /// </summary>
+    /// <remarks>
+    /// The owner's word of 27 December 2026, looking at four sources each followed by the same three lines:
+    /// "waarom deze tekst? kan dit anders worden getoond?" What was kept carries the instruction of that
+    /// moment — approve this file — which had stopped being true the minute it was approved.
+    /// </remarks>
+    private static string Shown(string? refusal)
+    {
+        if (refusal is null)
+        {
+            return string.Empty;
+        }
+
+        return refusal.Contains(ChallengeAwareFetch.SkippedForWantOfABrowser, StringComparison.Ordinal) ? Skipped : refusal;
     }
 
     /// <summary>Whether this source is one the browser being off has switched off.</summary>

@@ -155,12 +155,52 @@ public class SourcesViewTests
         string page = string.Join(" ", [.. Rendered.Words(view), .. values]);
 
         Assert.Contains("1337x", page, StringComparison.Ordinal);
-        Assert.Contains(Why, page, StringComparison.Ordinal);
 
-        // On the row: the refusal column of the source that is off is the reason, not what it said last week.
+        // The reason is said once, above the table. The owner's word of 27 December 2026, on a page that said
+        // the same three lines under four sources: "waarom deze tekst? kan dit anders worden getoond?"
+        Assert.Single(values, one => one.Contains(Why, StringComparison.Ordinal));
+
+        // On the row: a few words that point at it, not what the source said last week.
         // Exactly one row says it: Nyaa is not behind a challenge and is not accused of anything.
-        Assert.Single(values, one => one == Why);
+        Assert.Single(values, one => one == SourcesView.OffNow);
         Assert.DoesNotContain("an old refusal", page, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// What a source was told when it was skipped for want of a browser is kept with the whole instruction
+    /// and the address in it, which is right for the journal of that run and wrong for this page: the
+    /// instruction may no longer be true, and four sources said it four times. The row says it was skipped,
+    /// in a few words, and nothing is written out under the table.
+    /// </remarks>
+    [Fact]
+    public void ASourceSkippedForWantOfABrowserSaysSoInAFewWords()
+    {
+        const string Kept =
+            "www.1337x.to is behind a challenge and was skipped. The sources behind a challenge are read in a "
+            + "browser this plugin starts out of sight. Approve it on the plugin's page in the server's dashboard: "
+            + "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe. "
+            + "(https://www.1337x.to/sort-category-search/South+Park+S15E12+1080p+BluRay+x264+FilmHD/TV/time/desc/1/)";
+
+        PluginView view = SourcesView.Render(
+            [new("1337x", Now.AddMinutes(-2), 0, Kept, TimeSpan.Zero, null)],
+            Now);
+
+        string page = string.Join(" ", [.. Rendered.Words(view), .. Rendered.EveryValue(view)]);
+
+        Assert.Contains(SourcesView.Skipped, Rendered.EveryValue(view));
+        Assert.DoesNotContain("Approve it", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("brave.exe", page, StringComparison.Ordinal);
+    }
+
+    /// <remarks>Any other refusal is still the site's own words, whole.</remarks>
+    [Fact]
+    public void AnyOtherRefusalIsStillShownAsItWasSaid()
+    {
+        PluginView view = SourcesView.Render(
+            [new("LimeTorrents", Now.AddMinutes(-2), 0, "www.limetorrents.fun answered 503.", TimeSpan.FromSeconds(1), null)],
+            Now);
+
+        Assert.Contains("www.limetorrents.fun answered 503.", Rendered.EveryValue(view));
     }
 
     [Fact]

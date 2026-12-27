@@ -86,6 +86,15 @@ fetch.
 The first run of it found what no scripted conversation could: the code waited for the port file, which a
 Chrome on a named port never writes (§ The browser).
 
+**Seen on the owner's server** (beast-unit, 27 December 2026, plugin 0.8.6, server 0.1.771, Brave
+159.1.101.68). The plugin found Brave in `Program Files` and asked for it; the owner allowed it; the run
+after that started Brave from the plugin's own profile folder. PreDB's feed, which answered that server's
+plain request with a challenge, gave 40 names after the solve. TorrentBay, 1337x, EZTV and TorrentDownloads
+were each asked with no refusal, where the run before had skipped all four. SceneSource was the one that
+failed, as "did not clear": its JSON address challenged the plain request and showed the browser the page
+with no challenge, so there was no cookie to replay. `docs/05-sources.md` § Fetching, points 6 and 7, are
+what that took.
+
 ## The browser
 
 The plugin's own browser, whichever of the family was granted (`Solver/OwnChrome.cs`, `Solver/OwnChromeTabs.cs`):

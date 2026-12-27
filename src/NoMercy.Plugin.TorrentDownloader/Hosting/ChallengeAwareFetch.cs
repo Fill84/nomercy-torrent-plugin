@@ -139,6 +139,16 @@ public sealed class ChallengeAwareFetch(
         return await SolvedAndTried(address, host, ct);
     }
 
+    /// <summary>
+    /// The words every skip for want of a browser carries, after the host's name.
+    /// </summary>
+    /// <remarks>
+    /// The Sources page knows a kept skip by them, and shows it in a few words: the whole sentence carries the
+    /// instruction of the moment and the address, which is right for that run's journal and a wall of text on a
+    /// page of thirteen sources.
+    /// </remarks>
+    public const string SkippedForWantOfABrowser = " is behind a challenge and was skipped";
+
     /// <summary>How many times a challenge is solved again for one question.</summary>
     /// <remarks>
     /// <c>docs/specs/run.md</c>, the owner's rule of 15 September 2026: a question to a site that stays
@@ -158,10 +168,11 @@ public sealed class ChallengeAwareFetch(
 
             if (clearance is null)
             {
-                return FetchResult.Failed(FetchFailure.For(
-                    FetchOutcome.Challenged,
-                    address,
-                    $"The challenge on {host} did not clear."));
+                // No cookie to replay. That is a challenge that did not clear, and it is also a page the
+                // browser was simply shown: SceneSource's JSON address answered a plain request with a
+                // challenge and the browser with the page (the owner's server, 27 December 2026). So the page
+                // is asked of the browser, as a marked address's is, and its failure is the sentence.
+                return await ThroughBrowser(address, ct, "This address answered with a challenge");
             }
 
             clearances.Keep(host, clearance);
@@ -293,7 +304,7 @@ public sealed class ChallengeAwareFetch(
         return FetchResult.Failed(FetchFailure.For(
             FetchOutcome.NoBrowser,
             address,
-            $"{host} is behind a challenge and was skipped. {browserOff}"));
+            $"{host}{SkippedForWantOfABrowser}. {browserOff}"));
     }
 
     private async Task<FetchResult> ThroughBrowser(Uri address, CancellationToken ct, string why)

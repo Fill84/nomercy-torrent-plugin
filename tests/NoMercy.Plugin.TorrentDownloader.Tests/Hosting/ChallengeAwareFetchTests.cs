@@ -212,6 +212,44 @@ public class ChallengeAwareFetchTests
     }
 
     /// <remarks>
+    /// Seen on the owner's server on 27 December 2026: SceneSource's JSON address answered the plugin's plain
+    /// request with a challenge and answered the browser with the page and no challenge at all, so the solve
+    /// left no cookie. That was reported as "did not clear". A page a browser can read is read there, as a
+    /// marked address's already is.
+    /// </remarks>
+    [Fact]
+    public async Task AnUnmarkedAddressTheBrowserReadsWithoutACookieIsReadThroughTheBrowser()
+    {
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.Forbidden, "<html>Just a moment...</html>");
+        FakeSolver solver = new(clearance: null);
+        FakePages pages = new("[{\"title\":{\"rendered\":\"Silo S02E01 1080p WEB H264-FLUX\"}}]");
+
+        Uri address = new("https://predb.me/wp-json/wp/v2/posts?per_page=40");
+
+        FetchResult result = await Fetch(http, solver, pages).GetAsync(address, gated: false, CancellationToken.None);
+
+        Assert.Null(result.Failure);
+        Assert.Contains("Silo S02E01 1080p WEB H264-FLUX", result.Body!, StringComparison.Ordinal);
+        Assert.Equal(1, solver.Solves);
+        Assert.Equal(address, Assert.Single(pages.Asked));
+    }
+
+    /// <remarks>
+    /// And where the browser cannot read it either, that is the sentence: the browser could not get past it.
+    /// </remarks>
+    [Fact]
+    public async Task AnUnmarkedAddressTheBrowserCannotReadEitherSaysTheBrowserCouldNotGetPastIt()
+    {
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.Forbidden, "<html>Just a moment...</html>");
+
+        FetchResult result = await Fetch(http, new FakeSolver(clearance: null), new FakePages(null))
+            .GetAsync(new("https://predb.me/?search=Silo&rss=1"), gated: false, CancellationToken.None);
+
+        Assert.Equal(FetchOutcome.Challenged, result.Failure!.Outcome);
+        Assert.Contains("the browser could not get past it", result.Failure.Reason, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
     /// <c>run.md</c>: a question to a site that does not answer is asked a second time — and only a second.
     /// </remarks>
     [Fact]

@@ -302,6 +302,15 @@ another show and are left out, as for any search.
    is the body, not Chrome's viewer for it.
 5. Gating is a property of an **address**, not a site: PreDB answers its feed over plain HTTP and
    puts its search behind a challenge.
+6. **A plain request names a Chrome of its day** (`Hosting/BrowserAgent.cs`). The user agent was a
+   constant, Chrome 131, from late 2024. Measured on 27 December 2026 with the plugin's own client:
+   SceneSource's JSON address and PreDB's feed answer Chrome 147 and older with a challenge and Chrome 153
+   and newer plainly; the Chrome of that day was 159. So the version follows the date, four weeks a version
+   from 12 November 2024 (158 that day), and is set on every request. A clearance still goes under the
+   agent it was issued to, alone.
+7. **An unmarked address the browser reads without a challenge is read through the browser.** The solve
+   leaves no cookie to replay there, and until 0.8.7 that was reported as "did not clear" (SceneSource on
+   the owner's server, 27 December 2026).
 
 Every error names the address it failed on, with anything matching
 `api_?key|apikey|passkey|token|secret|rss_?key` blanked out.
