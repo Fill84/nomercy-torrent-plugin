@@ -113,6 +113,13 @@ had given 28 in November before that day.
     seconds, a second browser for the next page), Brave 159 and Edge 159 (TorrentBay, 1337x, EZTV, PreDB's
     feed): nothing wrong in any. The eleven plain addresses of the catalogue through the plugin's own fetch
     and readers: all answered, none redirects. 1,837 tests, format clean, the client's tests thirty times.
+- **`S18-08`, 0.8.8 is out on both forges and not yet on the Marketplace** (27 December 2026). Tag
+  `v0.8.8` on Forgejo and GitHub, build run 1380 green, the release with
+  `NoMercy.Plugin.TorrentDownloader-0.8.8.zip` on both, the index commit pulled. **Still to do, and it needs
+  the owner's signed-in browser:** the publisher upload on the Marketplace (version 0.8.8, channel Stable,
+  the source archive of the tag), then Update on the server's catalogue page, then a run on beast-unit read
+  from its own record. beast-unit runs 0.8.7 until then. The link to the owner's browser dropped before the
+  upload, and on the owner's word that night no browser window is opened on his PC to get it back.
 - **Decided, and not faults.** A key typed into the path of an address itself cannot be told from the rest
   of the path: a key belongs in the secret store with `{apikey}`. Inside the browser a page follows its
   own redirects. A redirect on the same host waits for that host's gate. A source that redirects to a host
