@@ -171,7 +171,7 @@ public sealed class OwnChromeTabs : IBrowserTabs
 
             if (Interlocked.Exchange(ref _refused, denied.Message) is null)
             {
-                _logger.LogWarning("The server would not start a Chrome for the plugin: {Reason}", denied.Message);
+                _logger.LogWarning("The server would not start a browser for the plugin: {Reason}", denied.Message);
             }
 
             throw;
@@ -204,7 +204,7 @@ internal sealed class OwnChromeTab(
         // error. The solver reads a throw as a page that did not load.
         if (answer.TryGetProperty("errorText", out JsonElement error) && error.GetString() is { Length: > 0 } why)
         {
-            throw new InvalidOperationException($"Chrome could not load {url.Host}: {why}");
+            throw new InvalidOperationException($"The browser could not load {url.Host}: {why}");
         }
 
         _address = url;

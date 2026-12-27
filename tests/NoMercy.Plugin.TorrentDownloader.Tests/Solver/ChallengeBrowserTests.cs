@@ -108,12 +108,12 @@ public sealed class ChallengeBrowserTests : IDisposable
         Assert.Equal(new(null, false), ChallengeBrowser.Verdict(new(ChromeStanding.Usable, "c"), null, HostWhy));
         Assert.Equal(
             new(
-                "The sources behind a challenge are read in a Chrome this plugin starts out of sight. Approve it on the plugin's page in the server's dashboard: c.",
+                "The sources behind a challenge are read in a browser this plugin starts out of sight. Approve it on the plugin's page in the server's dashboard: c.",
                 true),
             ChallengeBrowser.Verdict(new(ChromeStanding.AwaitingApproval, "c"), null, HostWhy));
         Assert.Equal(
             new(
-                "The sources behind a challenge need a Chrome on this server, and none was found. Install Google Chrome; the plugin then asks to use it.",
+                "The sources behind a challenge need Chrome, Edge, Brave or Chromium on this server, and none was found. Install one of them; the plugin then asks to use it.",
                 true),
             ChallengeBrowser.Verdict(new(ChromeStanding.NotFound), null, HostWhy));
         Assert.Equal(new(null, false), ChallengeBrowser.Verdict(new(ChromeStanding.NotFound), null, null));

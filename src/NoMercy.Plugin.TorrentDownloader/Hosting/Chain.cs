@@ -342,7 +342,7 @@ public sealed class Chain : IAsyncDisposable
         // server would not start. Read before the close, which forgets a refusal.
         if (_tabs.Notice is string notice)
         {
-            _journal.Finished(ActivityStage.Clearance, "Chrome", notice);
+            _journal.Finished(ActivityStage.Clearance, "Browser", notice);
         }
 
         // Everything that could be cleared has been, so the browser has nothing

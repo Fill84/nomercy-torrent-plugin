@@ -84,7 +84,7 @@ public sealed class DevToolsClient : IAsyncDisposable
         }
         catch (TimeoutException)
         {
-            throw new TimeoutException($"Chrome did not answer {method} within {(int)_timeout.TotalSeconds} seconds.");
+            throw new TimeoutException($"The browser did not answer {method} within {(int)_timeout.TotalSeconds} seconds.");
         }
         finally
         {
@@ -128,7 +128,7 @@ public sealed class DevToolsClient : IAsyncDisposable
 
     private static IOException Gone()
     {
-        return new("The control channel to Chrome is closed.");
+        return new("The control channel to the browser is closed.");
     }
 
     /// <summary>Reads until the channel closes, putting a message split over several frames together.</summary>
@@ -187,7 +187,7 @@ public sealed class DevToolsClient : IAsyncDisposable
         if (root.TryGetProperty("error", out JsonElement error))
         {
             string said = error.TryGetProperty("message", out JsonElement words) ? words.GetString() ?? string.Empty : string.Empty;
-            waiting.TrySetException(new DevToolsException($"Chrome refused a command: {said}"));
+            waiting.TrySetException(new DevToolsException($"The browser refused a command: {said}"));
 
             return;
         }

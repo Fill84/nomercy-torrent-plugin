@@ -3,36 +3,55 @@ using NoMercy.PluginSdk.Abstractions;
 
 namespace NoMercy.Plugin.TorrentDownloader.Solver;
 
-/// <summary>Where a Chrome may be on a machine, and whether a window can be opened there at all.</summary>
+/// <summary>Where a browser of the Chrome family may be on a machine, and whether a window can be opened there at all.</summary>
 /// <param name="Candidates">Given the plugin's data folder, the paths to try, best first. They need not exist.</param>
-/// <param name="CanShowAWindow">Whether the plugin's own Chrome, which is a real window, can run here.</param>
+/// <param name="CanShowAWindow">Whether the plugin's own browser, which is a real window, can run here.</param>
 public sealed record ChromeLocations(Func<string, IEnumerable<string>> Candidates, bool CanShowAWindow)
 {
     /// <summary>The folder under the data folder where the plugin's own download of before October 2026 sits.</summary>
     internal const string Downloaded = "browser";
 
-    /// <summary>The places a Chrome is installed on this machine's system.</summary>
+    /// <summary>The places a browser of the Chrome family is installed on this machine's system.</summary>
     /// <remarks>
     /// On Linux a window needs a display, and nothing here starts one, so without <c>DISPLAY</c> there is no
-    /// own Chrome.
+    /// own browser.
     /// </remarks>
     public static ChromeLocations OfThisMachine()
     {
         if (OperatingSystem.IsWindows())
         {
-            return new(OnWindows, true);
+            return new(dataFolder => OnWindows(Environment.GetEnvironmentVariable, dataFolder), true);
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return new(_ => OnMacOs(), true);
         }
 
         return new(OnLinux, OperatingSystem.IsLinux() && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")));
     }
 
-    private static IEnumerable<string> OnWindows(string dataFolder)
+    /// <summary>Chrome, Edge, Brave, Chromium, and the plugin's old download last.</summary>
+    /// <param name="variable">The system's environment, for its program folders.</param>
+    /// <param name="dataFolder">The plugin's data folder.</param>
+    public static IEnumerable<string> OnWindows(Func<string, string?> variable, string dataFolder)
     {
-        foreach (string variable in (string[])["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"])
+        (string[] Under, string[] File)[] installed =
+        [
+            (["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"], ["Google", "Chrome", "Application", "chrome.exe"]),
+            (["ProgramFiles(x86)", "ProgramFiles"], ["Microsoft", "Edge", "Application", "msedge.exe"]),
+            (["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"], ["BraveSoftware", "Brave-Browser", "Application", "brave.exe"]),
+            (["LOCALAPPDATA"], ["Chromium", "Application", "chrome.exe"]),
+        ];
+
+        foreach ((string[] under, string[] file) in installed)
         {
-            if (Environment.GetEnvironmentVariable(variable) is { Length: > 0 } root)
+            foreach (string name in under)
             {
-                yield return Path.Combine(root, "Google", "Chrome", "Application", "chrome.exe");
+                if (variable(name) is { Length: > 0 } root)
+                {
+                    yield return Path.Combine([root, .. file]);
+                }
             }
         }
 
@@ -42,16 +61,33 @@ public sealed record ChromeLocations(Func<string, IEnumerable<string>> Candidate
         }
     }
 
-    private static IEnumerable<string> OnLinux(string dataFolder)
+    /// <summary>The same families where macOS puts them. Not measured.</summary>
+    public static IEnumerable<string> OnMacOs()
     {
-        yield return "/usr/bin/google-chrome";
-        yield return "/usr/bin/chromium";
-        yield return "/usr/bin/chromium-browser";
+        return
+        [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ];
+    }
 
-        foreach (string own in Under(dataFolder, "chrome"))
-        {
-            yield return own;
-        }
+    /// <summary>The same families where Linux packages put them, then the old download. Not measured.</summary>
+    public static IEnumerable<string> OnLinux(string dataFolder)
+    {
+        return
+        [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/microsoft-edge",
+            "/usr/bin/microsoft-edge-stable",
+            "/usr/bin/brave-browser",
+            "/usr/bin/brave-browser-stable",
+            .. Under(dataFolder, "chrome"),
+        ];
     }
 
     /// <summary>Every file of this name under the plugin's own download, the highest version first.</summary>
@@ -70,19 +106,19 @@ public sealed record ChromeLocations(Func<string, IEnumerable<string>> Candidate
     }
 }
 
-/// <summary>How the plugin stands with a Chrome of its own.</summary>
+/// <summary>How the plugin stands with a browser of its own.</summary>
 public enum ChromeStanding
 {
     /// <summary>The server starts no programs for this plugin, or this machine has nowhere to open a window.</summary>
     Unavailable,
 
-    /// <summary>A Chrome is granted and on disk.</summary>
+    /// <summary>A browser is granted and on disk.</summary>
     Usable,
 
-    /// <summary>A Chrome is on disk and the owner has not said yes to it.</summary>
+    /// <summary>A browser is on disk and the owner has not said yes to it.</summary>
     AwaitingApproval,
 
-    /// <summary>No Chrome was found.</summary>
+    /// <summary>No browser was found.</summary>
     NotFound,
 }
 
@@ -98,11 +134,11 @@ public sealed record ChromeState(
     string? StartedInstead = null);
 
 /// <summary>
-/// Finds a Chrome and asks the owner for it.
+/// Finds a browser of the Chrome family and asks the owner for it.
 /// </summary>
 /// <remarks>
 /// The server runs only the exact file the owner approved for <c>process.spawn</c>, so the plugin finds the
-/// file and asks for its path (<c>docs/07-solver.md</c> § Finding and being granted a Chrome). One of these
+/// file and asks for its path (<c>docs/07-solver.md</c> § Finding and being granted a browser). One of these
 /// lives as long as the plugin, so each path is asked for once.
 /// </remarks>
 public sealed class ChromeGrant(
@@ -117,7 +153,17 @@ public sealed class ChromeGrant(
         "Started out of sight to get past the challenge some sources put up. Without it 1337x, TorrentBay, EZTV "
         + "and the other sources behind a challenge are not read.";
 
-    private static readonly string[] Names = ["chrome", "google-chrome", "chromium", "chromium-browser"];
+    /// <summary>
+    /// The names a granted file may have, a row to a family, the preferred family first: Chrome, Edge, Brave,
+    /// Chromium. All are started with the same arguments.
+    /// </summary>
+    private static readonly string[][] Families =
+    [
+        ["chrome", "google-chrome", "google-chrome-stable", "Google Chrome"],
+        ["msedge", "microsoft-edge", "microsoft-edge-stable", "Microsoft Edge"],
+        ["brave", "brave-browser", "brave-browser-stable", "Brave Browser"],
+        ["chromium", "chromium-browser", "Chromium"],
+    ];
 
     private readonly ChromeLocations _locations = locations ?? ChromeLocations.OfThisMachine();
     private readonly HashSet<string> _asked = new(StringComparer.OrdinalIgnoreCase);
@@ -135,12 +181,18 @@ public sealed class ChromeGrant(
 
         string[] held = [.. (await HeldAsync(ct)).Where(File.Exists)];
 
-        // Installed before the old copy, and otherwise in the order given: the order is stable.
-        string? granted = held.Where(IsAChrome).OrderBy(IsOldCopy).FirstOrDefault();
+        // By family, the old copy last, and within a family in the order given: the order is stable.
+        string? granted = held.Where(path => Family(path) is not null).OrderBy(Rank).FirstOrDefault();
 
         if (granted is not null)
         {
             string started = StartedFor(held, granted);
+
+            // Another installed file of the same name: what the server starts is what is in use.
+            if (!IsOldCopy(started))
+            {
+                granted = started;
+            }
 
             return new(ChromeStanding.Usable, granted, IsOldCopy(granted), started == granted ? null : started);
         }
@@ -187,9 +239,29 @@ public sealed class ChromeGrant(
         return state;
     }
 
-    private static bool IsAChrome(string path)
+    /// <summary>Which row of <see cref="Families"/> the file's name is in, or null.</summary>
+    private static int? Family(string path)
     {
-        return Names.Contains(Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
+        string name = Path.GetFileNameWithoutExtension(path);
+        int row = Array.FindIndex(Families, family => family.Contains(name, StringComparer.OrdinalIgnoreCase));
+
+        return row < 0 ? null : row;
+    }
+
+    /// <summary>The order among granted browsers.</summary>
+    private int Rank(string path)
+    {
+        if (IsOldCopy(path))
+        {
+            return Families.Length;
+        }
+
+        // Chromium on Windows is a chrome.exe too, told apart by the folder it is installed in.
+        string? installedIn = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path)));
+
+        return string.Equals(installedIn, "Chromium", StringComparison.OrdinalIgnoreCase)
+            ? Families.Length - 1
+            : Family(path)!.Value;
     }
 
     /// <summary>

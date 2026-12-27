@@ -6,15 +6,15 @@ namespace NoMercy.Plugin.TorrentDownloader.Solver;
 public sealed record BrowserVerdict(string? Sentence, bool Off);
 
 /// <summary>
-/// The browser a run solves in: the plugin's own Chrome when it may use one, the server's browser otherwise
+/// The browser a run solves in: the plugin's own when it may start one, the server's browser otherwise
 /// (<c>docs/07-solver.md</c> § Which browser a run uses).
 /// </summary>
 public sealed class ChallengeBrowser(HostTabs server, OwnChromeTabs own, ChromeGrant grant) : IBrowserTabs
 {
-    /// <summary>What the owner is told when this server has no Chrome at all.</summary>
+    /// <summary>What the owner is told when this server has no browser the plugin can start.</summary>
     public const string NoChrome =
-        "The sources behind a challenge need a Chrome on this server, and none was found. Install Google Chrome; "
-        + "the plugin then asks to use it.";
+        "The sources behind a challenge need Chrome, Edge, Brave or Chromium on this server, and none was found. "
+        + "Install one of them; the plugin then asks to use it.";
 
     /// <summary>How the plugin stood with its own Chrome when last looked.</summary>
     private ChromeState _state = new(ChromeStanding.Unavailable);
@@ -24,11 +24,11 @@ public sealed class ChallengeBrowser(HostTabs server, OwnChromeTabs own, ChromeG
     /// <param name="oldCopy">Whether that file is the plugin's own download, which gets one sentence more.</param>
     public static string Approve(string path, bool oldCopy = false)
     {
-        string asked = "The sources behind a challenge are read in a Chrome this plugin starts out of sight. "
+        string asked = "The sources behind a challenge are read in a browser this plugin starts out of sight. "
                        + $"Approve it on the plugin's page in the server's dashboard: {path}.";
 
         return oldCopy
-            ? $"{asked} It is an old copy that gets no updates; a Google Chrome installed on the server is the better choice."
+            ? $"{asked} It is an old copy that gets no updates; a browser installed on the server is the better choice."
             : asked;
     }
 

@@ -131,7 +131,7 @@ public sealed class OwnChromeTests : IDisposable
         TimeoutException late = await Assert.ThrowsAsync<TimeoutException>(
             () => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
 
-        Assert.StartsWith("Chrome did not open its control channel within", late.Message, StringComparison.Ordinal);
+        Assert.StartsWith("The browser did not open its control channel within", late.Message, StringComparison.Ordinal);
         Assert.True(chrome.Handles[0].Killed);
         Assert.True(chrome.Handles[0].Disposed);
     }

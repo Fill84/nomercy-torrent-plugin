@@ -116,7 +116,7 @@ Both in-process, both started once when the plugin initialises:
 
 - **Torrent client** — `docs/06-torrent-client.md`. The BitTorrent protocol written in this
   repository, behind `ITorrentEngine` so `Core` never sees it.
-- **Challenge solver** — `docs/07-solver.md`. A Chrome the plugin starts through
+- **Challenge solver** — `docs/07-solver.md`. A browser of the Chrome family (Chrome, Edge, Brave, Chromium) that the plugin starts through
   `IPluginContext.Process` and drives over the DevTools protocol, one page per host; the media server's
   hidden browser (`IPluginContext.Browser`) where it may not.
 

@@ -235,7 +235,7 @@ internal sealed class OwnChrome(
                 return address.OriginalString.StartsWith(expected, StringComparison.Ordinal)
                     ? address
                     : throw new InvalidOperationException(
-                        $"Chrome's control channel was said to be at {address.OriginalString} and not at {expected}, "
+                        $"The browser's control channel was said to be at {address.OriginalString} and not at {expected}, "
                         + "so it is not used.");
             }
 
@@ -252,13 +252,13 @@ internal sealed class OwnChrome(
                 }
 
                 throw new InvalidOperationException(
-                    $"Chrome exited with code {handle.ExitCode} before it opened its control channel. It said: {said}");
+                    $"The browser exited with code {handle.ExitCode} before it opened its control channel. It said: {said}");
             }
 
             if (time.GetUtcNow() >= giveUpAt)
             {
                 throw new TimeoutException(
-                    $"Chrome did not open its control channel within {(int)startTimeout.TotalSeconds} seconds.");
+                    $"The browser did not open its control channel within {(int)startTimeout.TotalSeconds} seconds.");
             }
 
             await Task.Delay(TimeSpan.FromMilliseconds(150), time, ct);

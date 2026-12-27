@@ -121,17 +121,17 @@ EF context, and no reference to the server's assemblies.
 | Member | Used for |
 | --- | --- |
 | `Library` | which shows and episodes exist — see `docs/02-library.md` |
-| `DataFolderPath` | the plugin's own SQLite database, its Chrome's profile, its resume data |
+| `DataFolderPath` | the plugin's own SQLite database, its own browser's profile, its resume data |
 | `Secrets` | private tracker passkeys and indexer API keys |
-| `Grants` | asking the owner for network access to hosts the owner configured, and for the Chrome to start |
+| `Grants` | asking the owner for network access to hosts the owner configured, and for the browser to start |
 | `Hub` | pushing the live snapshot to every open page |
 | `Logger` | the server's log |
 | `Encoder` | asking for an encode; handed over only because `plugin.json` names the `encoder` hook |
 | `Jobs` | what became of an encode, by the job id `EncodeAsync` handed back |
 | `LibraryWriter` | putting the encode of an episode the plugin delivered from a release no name source names in the server's recycle area, once its replacement is staged; handed over only because `plugin.json` names the `libraryWrite` hook and the owner granted a library — see `docs/09-host-contract.md` |
 | `Server` | `GrantedPaths`, the places a folder may be chosen from |
-| `Process` | starting the plugin's own Chrome, the file the owner approved, to solve challenges in; needs the `process.spawn` hook and a grant naming the file — see `docs/07-solver.md` § Finding and being granted a Chrome |
-| `Browser` | the server's hidden browser, used when the plugin's own Chrome may not be — see `docs/07-solver.md`. The host hands the facade over regardless and checks, when a page is opened, that `plugin.json` names `browser.headless` among its hooks and that the owner approved it; a page reaches only the hosts `network.hosts` or a grant names, `challenges.cloudflare.com` among them |
+| `Process` | starting a browser of the Chrome family (Chrome, Edge, Brave, Chromium), the file the owner approved, to solve challenges in; needs the `process.spawn` hook and a grant naming the file — see `docs/07-solver.md` § Finding and being granted a browser |
+| `Browser` | the server's hidden browser, used when the plugin may not start its own — see `docs/07-solver.md`. The host hands the facade over regardless and checks, when a page is opened, that `plugin.json` names `browser.headless` among its hooks and that the owner approved it; a page reaches only the hosts `network.hosts` or a grant names, `challenges.cloudflare.com` among them |
 | `HttpClient` | **not used.** The plugin builds its own clients, one for the sites and one for the trackers. Read off media-server `dev` on 19 October 2026: the host's client replaces the `User-Agent` with the server's and the plugin's attribution (`PluginUserAgentHandler`, deliberately), which breaks replaying a `cf_clearance` cookie under the user agent it was issued to (`docs/07-solver.md`); and it refuses every host outside the manifest's `network.hosts` and the owner's grants (`PluginNetworkAllowlistHandler`), which a tracker a magnet names never is. The SDK's analyzer (`NMP0001`) flags `new HttpClient()`; the marketplace's IL scan (`docs/plan/SPRINTS.md` § S16) does not. Whether the plugin should move to the host's client is the owner's to decide and needs the media server to change both behaviours first. A test hands the plugin one handler for both clients through `TorrentDownloaderPlugin.Network` (`S17-05`). |
 
 `Services` — the server's own container — was here until contract 12 took it away on 22 September
@@ -172,7 +172,7 @@ and what `tools/` read.
     // it, and naming a hook the owner's consent did not widens the manifest — the server then loads
     // the update disabled until they approve it once more. "libraryWrite" since 0.8.1, for the same
     // reason: the library writer is handed over only to a manifest that names it, and only for the
-    // libraries the owner grants. "process.spawn" starts the plugin's own Chrome (docs/07-solver.md).
+    // libraries the owner grants. "process.spawn" starts the plugin's own browser (docs/07-solver.md).
     "hooks": ["scheduledTask", "ui", "encoder", "libraryWrite", "browser.headless", "process.spawn"],
     "rest": true,
     "ws": false,
@@ -222,7 +222,7 @@ nothing. `scripts/deploy-to-server.ps1` compares every file's hash afterwards, w
 way to tell those two apart.
 
 Files that travel: the plugin assemblies, `deps.json` and `plugin.json`. No browser driver since
-`S16-06`: the Chrome is the one installed on the server. The source catalogue is inside the plugin assembly. `Newtonsoft.Json`, `Ulid` and every `NoMercy.*` are deliberately
+`S16-06`: the browser is one installed on the server. The source catalogue is inside the plugin assembly. `Newtonsoft.Json`, `Ulid` and every `NoMercy.*` are deliberately
 absent — they are in `PluginHostOptions.DefaultSharedAssemblies`, so the load context returns null
 for them and the host's copy is used. Shipping a second copy means a second assembly identity for
 `[JsonProperty]`, which is the bug that list exists to prevent.

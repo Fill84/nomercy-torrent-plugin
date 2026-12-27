@@ -179,9 +179,203 @@ public sealed class ChromeGrantTests : IDisposable
 
         Assert.Equal(new(ChromeStanding.AwaitingApproval, copy, OldCopy: true), alone);
         Assert.EndsWith(
-            $": {copy}. It is an old copy that gets no updates; a Google Chrome installed on the server is the better choice.",
+            $": {copy}. It is an old copy that gets no updates; a browser installed on the server is the better choice.",
             ChallengeBrowser.Verdict(alone, null, null).Sentence,
             StringComparison.Ordinal);
+    }
+
+    /// <summary>A Windows machine whose program folders are under the test's folder.</summary>
+    private ChromeGrant Windows(FakeGrants grants)
+    {
+        string? Variable(string name) => Path.Combine(_folder, name);
+
+        return new(
+            () => new FakeChrome(),
+            () => grants,
+            _folder,
+            new CapturingLogger(),
+            new(dataFolder => ChromeLocations.OnWindows(Variable, dataFolder), true));
+    }
+
+    private static readonly string[] ChromeAt = ["ProgramFiles", "Google", "Chrome", "Application", "chrome.exe"];
+    private static readonly string[] EdgeAt = ["ProgramFiles(x86)", "Microsoft", "Edge", "Application", "msedge.exe"];
+    private static readonly string[] BraveAt = ["ProgramFiles", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"];
+
+    [Theory]
+    [InlineData("brave")]
+    [InlineData("msedge")]
+    public async Task AMachineWithOnlyBraveOrEdgeIsAskedForItAndStartsItByItsOwnName(string name)
+    {
+        string installed = Installed(name == "brave" ? BraveAt : EdgeAt);
+        FakeGrants grants = new();
+        ChromeGrant grant = Windows(grants);
+
+        Assert.Equal(new(ChromeStanding.AwaitingApproval, installed), await grant.AskAsync(CancellationToken.None));
+        Assert.Equal(installed, Assert.Single(grants.Requested).Host);
+
+        grants.Hold(ChromeGrant.Kind, installed);
+        FakeChrome process = new();
+        await using OwnChromeTabs tabs = new(
+            () => process, grant, _folder, new CapturingLogger(), connect: process.ConnectAsync, ask: process.AskAsync);
+
+        IBrowserTab tab = (await tabs.ForAsync("www.1337x.to", CancellationToken.None))!;
+        await tab.GoToAsync(new("https://www.1337x.to/"), CancellationToken.None);
+
+        Assert.Equal(name, Assert.Single(process.Spawned).Binary);
+    }
+
+    [Fact]
+    public async Task WithSeveralBrowsersAndNoneGrantedOnlyTheFirstIsAskedFor()
+    {
+        Installed(BraveAt);
+        string chrome = Installed(ChromeAt);
+        FakeGrants grants = new();
+        ChromeGrant grant = Windows(grants);
+
+        await grant.AskAsync(CancellationToken.None);
+        await grant.AskAsync(CancellationToken.None);
+
+        Assert.Equal(chrome, Assert.Single(grants.Requested).Host);
+    }
+
+    [Fact]
+    public async Task AGrantedBrowserIsUsedAndAnotherInstalledOneIsNotAskedFor()
+    {
+        string brave = Installed(BraveAt);
+        Installed(ChromeAt);
+        FakeGrants grants = new();
+        grants.Hold(ChromeGrant.Kind, brave);
+
+        ChromeState state = await Windows(grants).AskAsync(CancellationToken.None);
+
+        Assert.Equal(new(ChromeStanding.Usable, brave), state);
+        Assert.Empty(grants.Requested);
+    }
+
+    /// <remarks>Chrome, Edge, Brave, Chromium, and the old download last.</remarks>
+    [Fact]
+    public async Task AmongSeveralGrantedTheOrderOfTheFamiliesDecides()
+    {
+        string[] granted =
+        [
+            Installed("browser", "old", "chrome.exe"),
+            Installed("LOCALAPPDATA", "Chromium", "Application", "chrome.exe"),
+            Installed(BraveAt),
+            Installed(EdgeAt),
+            Installed(ChromeAt),
+        ];
+
+        // Each in turn, the best left held, whatever order they were approved in.
+        for (int left = granted.Length; left > 0; left--)
+        {
+            FakeGrants grants = new();
+
+            foreach (string one in granted[..left])
+            {
+                grants.Hold(ChromeGrant.Kind, one);
+            }
+
+            ChromeState state = await Windows(grants).LookAsync(CancellationToken.None);
+
+            Assert.Equal(granted[left - 1], state.Path);
+
+            // Chrome and Chromium are both chrome.exe, as the old copy is: the server starts the first approved.
+            Assert.Equal(left is 5 or 2 ? granted[0] : null, state.StartedInstead);
+        }
+    }
+
+    /// <remarks>What the server starts is what is reported, where no old copy is involved.</remarks>
+    [Fact]
+    public async Task OfTwoInstalledFilesOfOneNameTheOneApprovedFirstIsTheOneInUse()
+    {
+        string chromium = Installed("LOCALAPPDATA", "Chromium", "Application", "chrome.exe");
+        FakeGrants grants = new();
+        grants.Hold(ChromeGrant.Kind, chromium);
+        grants.Hold(ChromeGrant.Kind, Installed(ChromeAt));
+
+        Assert.Equal(new(ChromeStanding.Usable, chromium), await Windows(grants).LookAsync(CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("chrome")]
+    [InlineData("google-chrome")]
+    [InlineData("google-chrome-stable")]
+    [InlineData("chromium")]
+    [InlineData("chromium-browser")]
+    [InlineData("msedge.exe")]
+    [InlineData("microsoft-edge")]
+    [InlineData("microsoft-edge-stable")]
+    [InlineData("BRAVE.EXE")]
+    [InlineData("brave-browser")]
+    [InlineData("brave-browser-stable")]
+    [InlineData("Google Chrome")]
+    [InlineData("Microsoft Edge")]
+    [InlineData("Brave Browser")]
+    [InlineData("Chromium")]
+    public async Task AGrantUnderAnyNameOfTheChromeFamilyIsUsable(string name)
+    {
+        string held = Installed("held", name);
+        FakeGrants grants = new();
+        grants.Hold(ChromeGrant.Kind, held);
+
+        Assert.Equal(new(ChromeStanding.Usable, held), await Windows(grants).LookAsync(CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("firefox.exe")]
+    [InlineData("opera.exe")]
+    [InlineData("chromedriver.exe")]
+    public async Task AGrantUnderAnotherNameIsNotUsable(string name)
+    {
+        FakeGrants grants = new();
+        grants.Hold(ChromeGrant.Kind, Installed("held", name));
+
+        Assert.Equal(new(ChromeStanding.NotFound), await Windows(grants).LookAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public void TheWindowsListIsChromeEdgeBraveChromium()
+    {
+        string At(params string[] parts) => Path.Combine([_folder, .. parts]);
+
+        Assert.Equal(
+            [
+                At("ProgramFiles", "Google", "Chrome", "Application", "chrome.exe"),
+                At("ProgramFiles(x86)", "Google", "Chrome", "Application", "chrome.exe"),
+                At("LOCALAPPDATA", "Google", "Chrome", "Application", "chrome.exe"),
+                At("ProgramFiles(x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
+                At("ProgramFiles", "Microsoft", "Edge", "Application", "msedge.exe"),
+                At("ProgramFiles", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                At("ProgramFiles(x86)", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                At("LOCALAPPDATA", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                At("LOCALAPPDATA", "Chromium", "Application", "chrome.exe"),
+            ],
+            ChromeLocations.OnWindows(name => Path.Combine(_folder, name), _folder));
+    }
+
+    [Fact]
+    public void TheLinuxAndMacListsAreTheOnesWrittenDown()
+    {
+        Assert.Equal(
+            [
+                "/usr/bin/google-chrome",
+                "/usr/bin/google-chrome-stable",
+                "/usr/bin/chromium",
+                "/usr/bin/chromium-browser",
+                "/usr/bin/microsoft-edge",
+                "/usr/bin/microsoft-edge-stable",
+                "/usr/bin/brave-browser",
+                "/usr/bin/brave-browser-stable",
+            ],
+            ChromeLocations.OnLinux(_folder));
+        Assert.Equal(
+            [
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+                "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            ],
+            ChromeLocations.OnMacOs());
     }
 
     /// <remarks>The plugin's own download from before October is still on a server that had it.</remarks>
