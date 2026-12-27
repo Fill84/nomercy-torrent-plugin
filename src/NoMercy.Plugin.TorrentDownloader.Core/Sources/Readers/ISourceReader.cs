@@ -15,6 +15,9 @@ public interface ISourceReader
     /// <summary>
     /// The rows in <paramref name="body"/>.
     /// </summary>
+    /// <exception cref="UnreadableAnswerException">
+    /// The body is not an answer to the question at all, where the reader can tell. Its message is for the owner.
+    /// </exception>
     /// <param name="body">Exactly what the host sent.</param>
     /// <param name="from">
     /// Where it came from, so a relative address in the page can be made
@@ -63,6 +66,7 @@ public sealed class Readers
             new ApibayReader(),
             new EztvApiReader(),
             new SrrdbReader(),
+            new WpPostsReader(),
             new TorznabReader());
     }
 

@@ -8,12 +8,13 @@ using NoMercy.Plugin.TorrentDownloader.Core.Sources.Readers;
 namespace NoMercy.Plugin.TorrentDownloader.Core.Tests.TestSupport;
 
 /// <summary>
-/// The four name sources as <c>sources.json</c> ships them, answering with the pages captured from them
+/// The four name sources, answering with the pages captured from them
 /// on 15 September 2026.
 /// </summary>
 /// <remarks>
 /// The feeds are what each carried that day; the searches are each one asked about Silo S02E01, which
-/// all four answer. <c>docs/specs/release-names.md</c>.
+/// all four answer. <c>docs/specs/release-names.md</c>. SceneSource here is its RSS shape, which it shipped
+/// until 27 December 2026 and which these captures are of; the RSS reader still reads the other three.
 /// </remarks>
 public static class NameSourceSites
 {

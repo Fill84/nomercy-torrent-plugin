@@ -35,7 +35,7 @@ public sealed class Chain : IAsyncDisposable
     private readonly IActivityJournal _journal;
     private readonly HostGate _gate;
     private readonly Readers _readers = Readers.Shipped();
-    private readonly ClearanceStore _clearances = new();
+    private readonly ClearanceStore _clearances;
     private readonly HttpClient _http;
     private readonly ChallengeBrowser _tabs;
     private readonly OwnChromeTabs _ownChrome;
@@ -74,6 +74,7 @@ public sealed class Chain : IAsyncDisposable
         _ledger = ledger;
         _gate = new(TimeProvider.System);
         Shipped = shipped;
+        _clearances = new(shipped);
 
         // A handler a test hands over is the test's, and is shared with the
         // trackers' client: disposing it with this client would pull the wire

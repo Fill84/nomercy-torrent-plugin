@@ -92,6 +92,7 @@ public sealed class CatalogueLoader(ILogger logger)
             PageParameter = entry.PageParameter,
             Pages = entry.Pages,
             FirstChoice = entry.FirstChoice,
+            Cookie = entry.Cookie,
         };
     }
 
@@ -134,6 +135,9 @@ public sealed class CatalogueLoader(ILogger logger)
 
         /// <summary>This indexer's rank among the first-choice indexers, or nothing for every other.</summary>
         public int? FirstChoice { get; init; }
+
+        /// <summary>A cookie the site asks for before it answers, when it asks for one.</summary>
+        public string? Cookie { get; init; }
 
         /// <summary>On unless the file says otherwise, so a new entry works.</summary>
         public bool Enabled { get; init; } = true;

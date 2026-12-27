@@ -157,7 +157,26 @@ public sealed class SourceCheck(ChallengeAwareFetch fetch, Readers readers)
                 + (source.Reader is null ? "." : $" or a reader called '{source.Reader}'."));
         }
 
-        IReadOnlyList<SourceRow> rows = reader.Read(result.Body!, address);
+        IReadOnlyList<SourceRow> rows;
+
+        try
+        {
+            rows = reader.Read(result.Body!, address);
+        }
+        catch (UnreadableAnswerException unread)
+        {
+            // The site no longer answers what the reader reads, which is what needs somebody to repair it.
+            return new(
+                source,
+                SourceCondition.BrokenReader,
+                Addresses.Redact(address),
+                0,
+                releases,
+                retried,
+                page,
+                unread.Message);
+        }
+
         SourceCondition condition = Judge(source, rows, releases ?? 0);
 
         return new(

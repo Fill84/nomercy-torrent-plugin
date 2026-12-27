@@ -41,14 +41,12 @@
     },
     {
       "name": "SceneSource",
-      "kind": "rss",
-      "url": "https://www.scnsrc.me/feed/",
-      "searchUrl": "https://www.scnsrc.me/feed/?s={query}",
-      "gated": true,
-      "searchGated": true,
+      "kind": "wp-posts",
+      "url": "https://www.scnsrc.me/wp-json/wp/v2/posts?per_page=40",
+      "searchUrl": "https://www.scnsrc.me/wp-json/wp/v2/posts?search={query}&per_page=40",
       "priority": 20,
       "minimumIntervalSeconds": 60,
-      "note": "Read through the browser; both addresses sit behind the same challenge. It does have a search, and it is the same RSS: /feed/?s={query} answers 'You searched for X' with an item per release. Captured 22 August 2026 as tests/fixtures/scenesource-search-silo.xml. This entry used to say it had none, which is what 0.3.4's fault was misread into - 0.3.4 asked the feed address forty times a cycle, and the lesson taken was 'no search' rather than 'search the search address once'. Without it a show is left to srrDB's archive, which answers with years of foreign and 2160p releases and almost never the one that just aired."
+      "note": "The site's own WordPress address, one post a release, the name in title.rendered. Measured 27 December 2026: the RSS feed (/feed/ and /feed/?s=) is behind a challenge for every plain request (403, Cf-Mitigated: challenge) and this address is not, six times out of six with 20 second pauses. Do not add _fields=: with it the same address was challenged three times out of three. The search is loose: asked 12 12 12 S01E08 it answers that release first and then 39 other shows' S01E08 posts, which the episode naming leaves out. It is the one name source that also names releases that are not scene releases."
     },
     {
       "name": "EZTV latest",
@@ -115,18 +113,20 @@
       "url": "https://torrentgalaxy.one/get-posts/keywords:{query}/",
       "reader": "torrentgalaxy",
       "query": "spaced",
+      "cookie": "tgok=1",
       "priority": 30,
       "minimumIntervalSeconds": 15,
-      "note": "Searches from its path, where a plus is a plus. No magnet and no hash on the listing: the forty-character hex strings there are element ids."
+      "note": "Searches from its path, where a plus is a plus. No magnet and no hash on the listing: the forty-character hex strings there are element ids. Measured 27 December 2026: without the cookie every search is answered by a 374 byte page that sets tgok=1 from a script and reloads; sent with Cookie: tgok=1 the same address answers 200 with the listing (489877 bytes)."
     },
     {
       "name": "TorrentDownloads",
       "kind": "site",
       "url": "https://www.torrentdownloads.pro/search/?search={query}",
       "reader": "torrentdownloads",
+      "gated": true,
       "priority": 25,
       "minimumIntervalSeconds": 15,
-      "note": "The first link is an advert for another site carrying the same terms, so rows are matched on the numeric id every real release has in its address."
+      "note": "The first link is an advert for another site carrying the same terms, so rows are matched on the numeric id every real release has in its address. Measured 27 December 2026: every plain request is challenged (403, Cf-Mitigated: challenge), so it goes to the browser at once."
     },
     {
       "name": "Nyaa",

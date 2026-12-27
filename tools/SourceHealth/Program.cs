@@ -77,7 +77,7 @@ internal static class Program
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
 
-        ChallengeAwareFetch fetch = new(http, gate, new EverythingPermitted(), new ClearanceStore(), solver, solver);
+        ChallengeAwareFetch fetch = new(http, gate, new EverythingPermitted(), new ClearanceStore(shipped), solver, solver);
         SourceCheck check = new(fetch, Readers.Shipped());
 
         List<SourceHealthCheck> checks = [];

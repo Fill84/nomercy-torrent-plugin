@@ -58,11 +58,7 @@ public sealed class ChallengeAwareFetch(
 
             request.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
 
-            if (clearances.For(host) is Clearance clearance)
-            {
-                request.Headers.TryAddWithoutValidation("Cookie", $"cf_clearance={clearance.Cookie}");
-                request.Headers.TryAddWithoutValidation("User-Agent", clearance.UserAgent);
-            }
+            Dress(request, host);
 
             using HttpResponseMessage response = await http.SendAsync(request, ct);
             string body = await response.Content.ReadAsStringAsync(ct);
@@ -335,13 +331,7 @@ public sealed class ChallengeAwareFetch(
         {
             using HttpRequestMessage request = new(HttpMethod.Get, address);
 
-            if (clearances.For(host) is Clearance clearance)
-            {
-                request.Headers.TryAddWithoutValidation("Cookie", $"cf_clearance={clearance.Cookie}");
-                // The user agent it was issued to. Sending the cookie under any
-                // other is a refusal that reads like the site changing its mind.
-                request.Headers.TryAddWithoutValidation("User-Agent", clearance.UserAgent);
-            }
+            Dress(request, host);
 
             using HttpResponseMessage response = await http.SendAsync(request, ct);
             string body = await response.Content.ReadAsStringAsync(ct);
@@ -392,6 +382,22 @@ public sealed class ChallengeAwareFetch(
                 FetchOutcome.Unreachable,
                 address,
                 $"{host} did not answer: {exception.Message}"));
+        }
+    }
+
+    /// <summary>What every request to this host carries: its cookies, and the agent a clearance was issued to.</summary>
+    private void Dress(HttpRequestMessage request, string host)
+    {
+        if (clearances.CookieHeader(host) is string cookie)
+        {
+            request.Headers.TryAddWithoutValidation("Cookie", cookie);
+        }
+
+        // The user agent it was issued to. Sending the cookie under any other is
+        // a refusal that reads like the site changing its mind.
+        if (clearances.For(host) is Clearance clearance)
+        {
+            request.Headers.TryAddWithoutValidation("User-Agent", clearance.UserAgent);
         }
     }
 

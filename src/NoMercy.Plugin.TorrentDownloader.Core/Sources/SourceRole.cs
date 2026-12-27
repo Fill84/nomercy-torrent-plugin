@@ -59,7 +59,7 @@ public static class SourceRoles
     /// srrDB and SceneSource, and EZTV is an indexer.
     /// </remarks>
     private static readonly HashSet<string> Feeds =
-        new(StringComparer.OrdinalIgnoreCase) { "rss" };
+        new(StringComparer.OrdinalIgnoreCase) { "rss", "wp-posts" };
 
     /// <summary>Kinds that answer what a release is called, and nothing else.</summary>
     private static readonly HashSet<string> Names =

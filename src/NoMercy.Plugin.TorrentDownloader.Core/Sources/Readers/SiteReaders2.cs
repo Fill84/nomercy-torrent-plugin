@@ -16,6 +16,10 @@ namespace NoMercy.Plugin.TorrentDownloader.Core.Sources.Readers;
 ///
 /// The title comes off the anchor's <c>title</c> attribute. The text is split
 /// across spans, and joining the nodes glues words together.
+///
+/// Without the catalogue's cookie the site answers a page that sets one and
+/// reloads (measured 27 December 2026). That is a failure and said as one: read
+/// as a listing it is nought rows, and the indexer is dead with nothing to say so.
 /// </remarks>
 public sealed class TorrentGalaxyReader : ISourceReader
 {
@@ -65,7 +69,20 @@ public sealed class TorrentGalaxyReader : ISourceReader
                 SizeBytes: size.Success ? Html.Size(size.Groups[1].Value) : null));
         }
 
+        if (rows.Count == 0 && AsksForACookie(body))
+        {
+            throw new UnreadableAnswerException(
+                "TorrentGalaxy asked for a cookie instead of answering the search, so it gave no rows.");
+        }
+
         return rows;
+    }
+
+    /// <summary>A page that sets a cookie from a script and reloads, whatever the cookie is called.</summary>
+    private static bool AsksForACookie(string body)
+    {
+        return body.Contains("document.cookie=", StringComparison.Ordinal)
+               && body.Contains("location.reload", StringComparison.Ordinal);
     }
 }
 

@@ -1,6 +1,6 @@
 using NoMercy.Plugin.TorrentDownloader.Core.Sources;
-using NoMercy.Plugin.TorrentDownloader.Core.Tests.TestSupport;
 using NoMercy.Plugin.TorrentDownloader.Core.Sources.Readers;
+using NoMercy.Plugin.TorrentDownloader.Core.Tests.TestSupport;
 using Xunit;
 
 namespace NoMercy.Plugin.TorrentDownloader.Core.Tests.Sources;

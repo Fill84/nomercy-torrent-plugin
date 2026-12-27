@@ -86,7 +86,7 @@ names, srrDB 21, PreDB.net 20 and SceneSource 1, every one of them for that epis
 | srrDB | `rss` | — | words | no | 20 | 60s | feed |
 | srrDB search | `srrdb` | — | slug | no | 20 | 15s | names |
 | PreDB.net | `rss` | — | words | no | 20 | 15s | feed + names |
-| SceneSource | `rss` | — | words | **yes** | 20 | 60s | feed + names |
+| SceneSource | `wp-posts` | — | words | no | 20 | 60s | feed + names |
 | EZTV latest | `eztv-api` | — | words | no | 30 | 60s | indexer — **switched off** |
 | The Pirate Bay | `apibay` | — | words | no | 45 | 5s | indexer |
 | 1337x | `site` | `1337x` | words | **yes** | 40 | 15s | indexer |
@@ -94,7 +94,7 @@ names, srrDB 21, PreDB.net 20 and SceneSource 1, every one of them for that epis
 | TorrentBay | `site` | `torrentbay` | words | **yes** | 60 | 15s | indexer, first choice 2 |
 | EZTV | `site` | `eztv` | words | **yes** | 30 | 15s | indexer |
 | TorrentGalaxy | `site` | `torrentgalaxy` | **spaced** | no | 30 | 15s | indexer |
-| TorrentDownloads | `site` | `torrentdownloads` | words | no | 25 | 15s | indexer |
+| TorrentDownloads | `site` | `torrentdownloads` | words | **yes** | 25 | 15s | indexer |
 | Nyaa | `torrent-rss` | — | words | no | **70** | 15s | indexer, **anime libraries only**, first choice 1 |
 | YTS | `yts` | — | words | no | 20 | 15s | films — **off** |
 
@@ -107,8 +107,8 @@ PreDB            https://predb.me/?rss=1
                  https://predb.me/?search={query}&rss=1
 srrDB            https://www.srrdb.com/feed/srrs
 srrDB search     https://api.srrdb.com/v1/search/{query}
-SceneSource      https://www.scnsrc.me/feed/
-                 https://www.scnsrc.me/feed/?s={query}
+SceneSource      https://www.scnsrc.me/wp-json/wp/v2/posts?per_page=40
+                 https://www.scnsrc.me/wp-json/wp/v2/posts?search={query}&per_page=40
 EZTV latest      https://eztv.re/api/get-torrents?limit=100&search={query}
 The Pirate Bay   https://apibay.org/q.php?q={query}&cat=
 1337x            https://www.1337x.to/sort-category-search/{query}/TV/time/desc/1/
@@ -209,9 +209,18 @@ the dozen forty-character hex strings are element ids. Title from the anchor's `
 the text is split across spans and joining the nodes glues words together. Seeders sit behind
 `title="Seeders/Leechers"`, two tags away from the bracket.
 
+**It asks for a cookie before it searches.** Measured on 27 December 2026: every search was answered
+by a 374-byte page, `Searching...`, whose script sets `tgok=1` and reloads. The reader saw nought
+rows in it and nothing failed, so the indexer was silently dead. Sent with `Cookie: tgok=1` the same
+address answers 200 with the listing (489,877 bytes). The catalogue carries that cookie (`cookie` in
+`sources.json`), and a page that sets a cookie and reloads instead of listing anything is now a failed
+source, said on the Sources page.
+
 **TorrentDownloads** — the first link is an advert for another site carrying the same terms. Match
 rows on the numeric id every real release has in its address. Seeders and leechers are two bare
-spans in that order followed by the size.
+spans in that order followed by the size. Gated since 27 December 2026, when every plain request to it
+was answered with a challenge (403, `Cf-Mitigated: challenge`): unmarked, each question cost a
+refused request first.
 
 **TorrentFunk was removed on 22 August 2026**, on the owner's decision, and its host is out of the
 manifest with it. It answered nothing for the episodes of the owner's own library while every other
@@ -257,29 +266,33 @@ not a broken reader.
 **PreDB** — name database with an RSS search, paced at sixty seconds. `predb.me` answers a plain
 `curl` with an empty feed but answers the plugin; do not conclude it is dead from a shell test.
 
-**SceneSource** (gated) — read through the browser, both addresses, because both sit behind the same
-challenge: a plain request to either is a 403, which reads exactly like the site refusing us.
+**SceneSource** — read from the site's own WordPress address, over plain HTTP. Measured on
+27 December 2026: the RSS feed, `/feed/` and `/feed/?s={query}`, answers every plain request with a
+challenge (403, `Cf-Mitigated: challenge`), and `/wp-json/wp/v2/posts` answered 200 `application/json`
+six times out of six with twenty seconds between them. The answer is a list of posts, one a release:
+the name is `title.rendered`, written with spaces and HTML-encoded, and the date is `date_gmt`.
+**Do not add `_fields=`**: with it the same address was challenged three times out of three. Anything
+that is not a list of posts is a failed source, not nought names. It is the one name source that also
+names releases that are not scene releases.
 
-**It does have a search, and this document said it did not.** `/feed/?s={query}` answers
-`You searched for X` with an item per release, in the same RSS the plain feed uses — so the same
-reader does both and nothing new had to be written. Captured 22 August 2026 as
-`tests/fixtures/scenesource-search-silo.xml`.
+**It does have a search, and this document once said it did not.** 0.3.4 put SceneSource's *feed*
+address in the search set and asked it forty times a cycle, once per episode, getting the same
+newest-posts answer every time. The lesson taken from that was "it has no search". The lesson was
+"search the search address, once per show" — the fault was the address, not the site. With
+SceneSource read only for what is new, a show that aired last week was left to srrDB's archive, which
+answers with years of foreign and 2160p releases, and the page read as a plugin working hard and
+finding nothing. Since 15 September 2026 the search address is asked `Show SxxEyy` for an episode no
+feed named (§ How a run uses the name sources).
 
-**Where the wrong sentence came from.** 0.3.4 put SceneSource's *feed* address in the search set and
-asked it forty times a cycle, once per episode, getting the same newest-posts answer every time. The
-lesson taken from that was "it has no search". The lesson was "search the search address, once per
-show" — the fault was the address, not the site. Since 15 September 2026 the search address is asked
-`Show SxxEyy` for an episode no feed named (§ How a run uses the name sources).
-
-**What it cost.** With SceneSource read only for what is new, a show that aired last week was left to
-srrDB's archive, which answers with years of foreign and 2160p releases. The profile then refuses
-them one after another, each with a good reason, and the page reads as a plugin working hard and
-finding nothing. The release the owner wanted was one request away: `/feed/?s=Silo` returns the
-whole season, 1080p, in English.
+**The search is loose.** Asked `12 12 12 S01E08` on 27 December 2026 it answered
+`12 12 12 S01E08 1080p WEB h264-ETHEL` first and then 39 other shows' `S01E08` posts. Those name
+another show and are left out, as for any search.
 
 ## Fetching
 
 1. A **gated** host goes straight to the browser.
+   A source whose catalogue entry carries a `cookie` has it sent on every plain request to its hosts,
+   in one `Cookie` header with a clearance where there is one (TorrentGalaxy, 27 December 2026).
 2. Everything else tries plain HTTP first, through the host gate.
 3. A challenge is solved and the question asked again — twice at most, each after a fresh solve. A
    host that does not answer is asked a second time. Still nothing, and the site is left out of the rest

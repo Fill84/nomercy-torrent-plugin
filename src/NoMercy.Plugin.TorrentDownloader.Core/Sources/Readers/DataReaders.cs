@@ -7,7 +7,7 @@ namespace NoMercy.Plugin.TorrentDownloader.Core.Sources.Readers;
 /// A feed in RSS: names and nothing else.
 /// </summary>
 /// <remarks>
-/// PreDB, srrDB and SceneSource all answer this shape. They say what a release
+/// PreDB, srrDB and PreDB.net all answer this shape. They say what a release
 /// is <em>called</em>, which is the point — only a full release name is fit to
 /// put to an indexer, and an episode whose gaps rolled out of every feed months
 /// ago is found no other way.
@@ -63,6 +63,69 @@ public sealed class RssNameReader : ISourceReader
         }
 
         return rows;
+    }
+}
+
+/// <summary>
+/// A WordPress site's own list of its posts, as JSON: names and nothing else.
+/// </summary>
+/// <remarks>
+/// <para>
+/// SceneSource, whose RSS feed is challenged for every plain request while this address is not (measured
+/// 27 December 2026). One post is one release, its title the name written with spaces.
+/// </para>
+/// <para>
+/// Anything but a list of posts is a failure rather than no names: a challenge page, or the error object
+/// WordPress answers with, read as nought posts would leave the source dead with nothing to say so.
+/// </para>
+/// </remarks>
+public sealed class WpPostsReader : ISourceReader
+{
+    private const string NotPosts = "It answered something other than a list of posts, so it gave no names.";
+
+    public string Name => "wp-posts";
+
+    public IReadOnlyList<SourceRow> Read(string body, Uri from)
+    {
+        List<JsonElement> posts = Json.ListOrNull(body) ?? throw new UnreadableAnswerException(NotPosts);
+        List<SourceRow> rows = [];
+
+        foreach (JsonElement post in posts)
+        {
+            if (Title(post) is not string title)
+            {
+                continue;
+            }
+
+            rows.Add(new(title, Html.Absolute(Json.Text(post, "link"), from))
+            {
+                // The GMT date: the other one is the site's own clock, with nothing to say which.
+                Published = Html.Moment(Json.Text(post, "date_gmt")),
+            });
+        }
+
+        // A list with things in it and not one title is a list of something else.
+        if (rows.Count == 0 && posts.Count > 0)
+        {
+            throw new UnreadableAnswerException(NotPosts);
+        }
+
+        return rows;
+    }
+
+    /// <summary>The post's <c>title.rendered</c>, decoded, or null when it has none.</summary>
+    private static string? Title(JsonElement post)
+    {
+        if (post.ValueKind != JsonValueKind.Object
+            || !post.TryGetProperty("title", out JsonElement title)
+            || Json.Text(title, "rendered") is not string rendered)
+        {
+            return null;
+        }
+
+        string text = Html.Text(rendered);
+
+        return text.Length == 0 ? null : text;
     }
 }
 
@@ -322,6 +385,14 @@ internal static class Json
         return Parse(body) is JsonElement root && root.ValueKind == JsonValueKind.Array
             ? root.EnumerateArray()
             : [];
+    }
+
+    /// <summary>A body that is an array, or null when it is anything else.</summary>
+    public static List<JsonElement>? ListOrNull(string body)
+    {
+        return Parse(body) is JsonElement root && root.ValueKind == JsonValueKind.Array
+            ? [.. root.EnumerateArray()]
+            : null;
     }
 
     /// <summary>The rows of an array under one property of an object.</summary>
