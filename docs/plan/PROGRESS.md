@@ -50,9 +50,24 @@ had given 28 in November before that day.
 - **On beast-unit:** 0.8.6 is installed through the catalogue page. The server holds it switched off —
   "widened its capabilities past its recorded consent" — until the owner approves `process.spawn` on the
   plugin's page. **While it waits the whole plugin is off, downloads included.**
-- **Current:** `S18-03`, seen on beast-unit. Still to see there, in this order: the owner approves the new
-  access; a run asks for Brave (`C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe`); the
-  owner approves that file; the next run clears a challenge in it and a source behind one gives rows.
+- **`S18-03`, seen on beast-unit, done** (27 December 2026). The new access was approved, a run asked
+  for Brave (`C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe`), the file was allowed,
+  and the run of 01:42 to 01:52 UTC started Brave from the plugin's own profile folder and closed it at its
+  end. PreDB's feed gave 40 names after its challenge was solved; TorrentBay, 1337x, EZTV and
+  TorrentDownloads were each asked with no refusal, where the run before had skipped all four;
+  TorrentGalaxy gave 50 rows. Nothing was grabbed: of the two episodes searched for, no site lists the
+  release named for South Park S15E12 and no name source names The Tupac Tapes S01E05. **Not yet seen:** a
+  grab that came from a source behind a challenge.
+- **One source still failed there, SceneSource**, as "did not clear": its JSON address challenged the plain
+  request and showed the browser the page, so the solve left no cookie. Two causes, both the plugin's: the
+  user agent was still Chrome 131 (the sites challenge 147 and older), and an unmarked address that clears
+  without a cookie was not read through the browser.
+- **Current:** `S18-04`, built on the branch `fix/the-agent-follows-the-date` and **not released — it
+  waits on the owner's word** (his word that night: no more versions for nothing). It holds: the user agent
+  follows the date; such an address is read through the browser; the Sources page says a skipped source in
+  a few words and the instruction once (his question: "waarom deze tekst? kan dit anders worden getoond?").
+  0 warnings, 1,743 tests passed, format clean. Notes drafted as `docs/releases/0.8.7.md` on that branch;
+  no version is set.
 
 **16 October 2026: `S17` — the plugin finished, on the owner's word that day.** `SPRINTS.md` § S17.
 Media-server #599 and #600 are closed, so `S15-04` is unblocked. `S17-02` is done and
