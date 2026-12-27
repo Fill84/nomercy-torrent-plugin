@@ -52,5 +52,17 @@ public sealed class FakeHub : IPluginHubContext
         Handlers[method] = handler;
     }
 
+    /// <summary>
+    /// The same registration, kept the same way: the access is the server's to enforce, and a test calls
+    /// the handler itself. Contract 12.15 put this on the hub.
+    /// </summary>
+    public void HandleWithAccess(
+        string method,
+        PluginRouteAccess access,
+        Func<PluginCaller, JsonNode?, CancellationToken, Task<object?>> handler)
+    {
+        Handlers[method] = handler;
+    }
+
     public Dictionary<string, Func<PluginCaller, JsonNode?, CancellationToken, Task<object?>>> Handlers { get; } = [];
 }
