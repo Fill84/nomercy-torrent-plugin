@@ -70,6 +70,19 @@ public sealed class RarestFirstTests : IDisposable
         await common.SendAsync(new(PeerMessageId.Bitfield, most.Write()), stopping.Token);
         await UntilAsync(() => leecher.Holding().Unheld == OnlyOneHas.Length, stopping.Token);
 
+        // A collection here, on purpose. This test failed now and then in a full run and never alone: the
+        // peer above had sent its last message, nothing held it any more, and a collection that came by
+        // finalized it and closed its socket. The session let the peer go, its pieces stopped counting, and
+        // the four asked for first were any four — or the wait above never saw the count it waits for.
+        // Seen with this very collection and without the two KeepAlive lines at the end: no peer left, and
+        // 5, 16, 35 and 37 asked for.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        await Task.Delay(100, stopping.Token);
+
+        Assert.Equal(new PeerHolding(1, OnlyOneHas.Length), leecher.Holding());
+
         // The peer with everything, which unchokes once its bitfield is in.
         PeerConnection whole = await ConnectAsync(leecher, torrent, "WHOLE", talking, stopping.Token);
         Bitfield all = new(Pieces);
@@ -98,6 +111,10 @@ public sealed class RarestFirstTests : IDisposable
         }
 
         Assert.Equal(OnlyOneHas, asked.Order());
+
+        // Both peers are the test's until here: a peer nobody holds is the collector's to close.
+        GC.KeepAlive(common);
+        GC.KeepAlive(whole);
 
         await stopping.CancelAsync();
         await Task.WhenAll(talking).ContinueWith(_ => { }, TaskScheduler.Default);
