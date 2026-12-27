@@ -54,6 +54,7 @@ public sealed class OwnChromeTabs : IBrowserTabs
     /// <param name="connect">A test's control channel. A WebSocket otherwise.</param>
     /// <param name="startTimeout">How long Chrome is given to open its control channel; 60 seconds.</param>
     /// <param name="stopTimeout">How long it is given to close when asked; 5 seconds.</param>
+    /// <param name="ask">A test's answer to where Chrome's control channel is. Chrome itself otherwise.</param>
     public OwnChromeTabs(
         Func<IPluginProcess> process,
         ChromeGrant grant,
@@ -62,7 +63,8 @@ public sealed class OwnChromeTabs : IBrowserTabs
         TimeProvider? time = null,
         Func<Uri, CancellationToken, Task<IDevToolsSocket>>? connect = null,
         TimeSpan? startTimeout = null,
-        TimeSpan? stopTimeout = null)
+        TimeSpan? stopTimeout = null,
+        Func<int, CancellationToken, Task<Uri?>>? ask = null)
     {
         _grant = grant;
         _logger = logger;
@@ -74,7 +76,8 @@ public sealed class OwnChromeTabs : IBrowserTabs
             _time,
             connect ?? WebSocketDevToolsSocket.ConnectAsync,
             startTimeout ?? TimeSpan.FromSeconds(60),
-            stopTimeout ?? TimeSpan.FromSeconds(5));
+            stopTimeout ?? TimeSpan.FromSeconds(5),
+            ask);
     }
 
     /// <summary>The server's refusal to start the Chrome this run, or null.</summary>
@@ -149,6 +152,8 @@ public sealed class OwnChromeTabs : IBrowserTabs
     public async ValueTask DisposeAsync()
     {
         await CloseAllAsync(CancellationToken.None);
+
+        _chrome.Dispose();
     }
 
     private async Task<DevToolsClient> ConnectAsync(CancellationToken ct)

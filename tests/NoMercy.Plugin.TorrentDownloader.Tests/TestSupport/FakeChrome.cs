@@ -22,6 +22,18 @@ public sealed class FakeChrome : IPluginProcess
     /// <summary>Every address a control channel was opened to.</summary>
     public List<Uri> Connected { get; } = [];
 
+    /// <summary>Every port Chrome was asked on for the address of its control channel, in order.</summary>
+    public List<int> Asked { get; } = [];
+
+    /// <summary>How often Chrome is asked before it answers, as one still coming up does not.</summary>
+    public int NotYet { get; init; }
+
+    /// <summary>It runs and never answers.</summary>
+    public bool NeverAnswers { get; init; }
+
+    /// <summary>The address it answers instead of its own.</summary>
+    public Uri? AnswersWith { get; init; }
+
     /// <summary>Thrown by the spawn: the server refusing the capability.</summary>
     public PluginRefusedException? Refuses { get; set; }
 
@@ -69,20 +81,24 @@ public sealed class FakeChrome : IPluginProcess
         FakeHandle handle = new(DiesSaying ?? string.Empty) { FailsToStop = FailsToStop };
         Handles.Add(handle);
 
-        if (DiesSaying is null)
-        {
-            string profile = arguments.Single(one => one.StartsWith("--user-data-dir=", StringComparison.Ordinal))["--user-data-dir=".Length..];
-            string port = arguments.Single(one => one.StartsWith("--remote-debugging-port=", StringComparison.Ordinal))["--remote-debugging-port=".Length..];
-
-            Directory.CreateDirectory(profile);
-            File.WriteAllText(Path.Combine(profile, "DevToolsActivePort"), $"{port}\n/devtools/browser/the-browser");
-        }
-        else
+        if (DiesSaying is not null)
         {
             handle.Exit(1);
         }
 
         return Task.FromResult<IPluginProcessHandle>(handle);
+    }
+
+    /// <summary>Chrome's answer on its port: where its control channel is, or null while there is none yet.</summary>
+    public Task<Uri?> AskAsync(int port, CancellationToken ct)
+    {
+        Asked.Add(port);
+
+        Uri? address = DiesSaying is not null || NeverAnswers || Asked.Count <= NotYet
+            ? null
+            : AnswersWith ?? new Uri($"ws://127.0.0.1:{port}/devtools/browser/the-browser");
+
+        return Task.FromResult(address);
     }
 
     public Task<IDevToolsSocket> ConnectAsync(Uri address, CancellationToken ct)

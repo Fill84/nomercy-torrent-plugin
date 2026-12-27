@@ -47,7 +47,7 @@ public sealed class ChallengeBrowserTests : IDisposable
 
         return new(
             new(() => server, new CapturingLogger()),
-            new(() => chrome, grant, _folder, new CapturingLogger(), connect: chrome.ConnectAsync),
+            new(() => chrome, grant, _folder, new CapturingLogger(), connect: chrome.ConnectAsync, ask: chrome.AskAsync),
             grant);
     }
 

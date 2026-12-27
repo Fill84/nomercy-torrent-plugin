@@ -70,15 +70,19 @@ The plugin's own Chrome (`Solver/OwnChrome.cs`, `Solver/OwnChromeTabs.cs`):
   `--disable-renderer-backgrounding`, `about:blank`. The last three switches keep a window nobody can see
   from being slowed down, which matters on a locked server. No `--headless`, no `--enable-automation`.
 - **The profile is kept between runs.** A kept profile keeps its cookies and needs no clearing up.
-- **Spoken to over the DevTools protocol** (`Solver/DevTools/`), on the WebSocket Chrome names in the
-  `DevToolsActivePort` file of its profile. A command unanswered for 30 seconds fails; a closed channel
+- **Asked where its control channel is** on the port the plugin chose:
+  `GET http://127.0.0.1:<port>/json/version` names the WebSocket in `webSocketDebuggerUrl`. It is asked
+  every 150 ms until it answers, and an address that is not on this machine is refused. No file can say
+  this: Chrome writes its port file only when it was given port 0 (measured 27 December 2026: started on a
+  named port it ran for 60 seconds, filled its profile and wrote none).
+- **Spoken to over the DevTools protocol** (`Solver/DevTools/`), on that WebSocket. A command unanswered for 30 seconds fails; a closed channel
   fails everything waiting. `Runtime.enable` is never sent: nothing needs it, and a site sees an automated
   browser by it.
 - **One Chrome, one page per host**, kept for the run. A second host opens a second page.
 - **At the run's end** `Browser.close`, up to 5 seconds for the exit, then the process tree is killed. The
   server kills it too when the plugin stops.
 - **A Chrome that will not start** is not started again until the run ends, and the failure carries the
-  last lines Chrome wrote. It has 60 seconds to open its control channel.
+  last lines Chrome wrote. It has 60 seconds to name its control channel.
 - **The cookie is asked of the network** (`Network.getCookies`): `cf_clearance` is HttpOnly.
 
 The server's browser, when it is the one used (`Solver/HostTabs.cs`):

@@ -20,7 +20,7 @@ public sealed class OwnChromeTests : IDisposable
     private readonly string _folder =
         Path.Combine(Path.GetTempPath(), "nomercy-torrent-tests", Guid.NewGuid().ToString("n"));
 
-    private OwnChromeTabs Tabs(FakeChrome chrome, TimeSpan? stopTimeout = null)
+    private OwnChromeTabs Tabs(FakeChrome chrome, TimeSpan? stopTimeout = null, TimeSpan? startTimeout = null)
     {
         string binary = Path.Combine(_folder, "installed", "chrome.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(binary)!);
@@ -31,7 +31,8 @@ public sealed class OwnChromeTests : IDisposable
 
         ChromeGrant grant = new(() => chrome, () => grants, _folder, new CapturingLogger(), new(_ => [binary], true));
 
-        return new(() => chrome, grant, _folder, new CapturingLogger(), connect: chrome.ConnectAsync, stopTimeout: stopTimeout);
+        return new(() => chrome, grant, _folder, new CapturingLogger(), connect: chrome.ConnectAsync,
+            startTimeout: startTimeout, stopTimeout: stopTimeout, ask: chrome.AskAsync);
     }
 
     private static async Task<IBrowserTab> Open(OwnChromeTabs tabs, Uri url)
@@ -89,6 +90,61 @@ public sealed class OwnChromeTests : IDisposable
         Assert.DoesNotContain(arguments, one => one.StartsWith("--headless", StringComparison.Ordinal));
         Assert.DoesNotContain("--enable-automation", arguments);
         Assert.Equal(new Uri($"ws://127.0.0.1:{number}/devtools/browser/the-browser"), Assert.Single(chrome.Connected));
+    }
+
+    /// <remarks>
+    /// Chrome writes where its control channel is to a file only when it was given port 0, so on a named
+    /// port it is asked on that port (measured 27 December 2026).
+    /// </remarks>
+    [Fact]
+    public async Task ChromeIsAskedForItsControlChannelOnThePortItWasStartedOn()
+    {
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing);
+
+        Assert.Contains($"--remote-debugging-port={Assert.Single(chrome.Asked)}", Assert.Single(chrome.Spawned).Arguments);
+    }
+
+    [Fact]
+    public async Task AChromeStillComingUpIsAskedAgainUntilItNamesItsChannel()
+    {
+        FakeChrome chrome = new() { NotYet = 3 };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(4, chrome.Asked.Count);
+        Assert.Equal(new Uri($"ws://127.0.0.1:{chrome.Asked[0]}/devtools/browser/the-browser"), Assert.Single(chrome.Connected));
+    }
+
+    [Fact]
+    public async Task AChromeThatNeverAnswersFailsInTimeAndIsEnded()
+    {
+        FakeChrome chrome = new() { NeverAnswers = true };
+        await using OwnChromeTabs tabs = Tabs(chrome, startTimeout: TimeSpan.FromMilliseconds(300));
+
+        TimeoutException late = await Assert.ThrowsAsync<TimeoutException>(
+            () => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.StartsWith("Chrome did not open its control channel within", late.Message, StringComparison.Ordinal);
+        Assert.True(chrome.Handles[0].Killed);
+        Assert.True(chrome.Handles[0].Disposed);
+    }
+
+    /// <remarks>What answers on the port is spoken to and told where to go: it must be on this machine.</remarks>
+    [Fact]
+    public async Task AControlChannelOnAnotherHostIsRefused()
+    {
+        FakeChrome chrome = new() { AnswersWith = new("ws://192.0.2.7:9222/devtools/browser/elsewhere") };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Contains("192.0.2.7", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(chrome.Connected);
     }
 
     [Fact]

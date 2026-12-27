@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NoMercy.Plugin.TorrentDownloader.Solver.DevTools;
 using NoMercy.PluginSdk.Abstractions;
@@ -21,6 +22,11 @@ namespace NoMercy.Plugin.TorrentDownloader.Solver;
 /// hide no window for a program a plugin starts. A start that failed is not tried again until the run ends,
 /// or every host would wait out the same dead Chrome.
 /// </para>
+/// <para>
+/// Where its control channel is, Chrome is asked on the port it was given: <c>/json/version</c> on the
+/// loopback address. It is this plugin's own Chrome that is asked and never another host. Chrome writes
+/// that address to a file only when it was given port 0 (measured 27 December 2026).
+/// </para>
 /// </remarks>
 internal sealed class OwnChrome(
     Func<IPluginProcess> process,
@@ -29,12 +35,16 @@ internal sealed class OwnChrome(
     TimeProvider time,
     Func<Uri, CancellationToken, Task<IDevToolsSocket>> connect,
     TimeSpan startTimeout,
-    TimeSpan stopTimeout)
+    TimeSpan stopTimeout,
+    Func<int, CancellationToken, Task<Uri?>>? ask = null) : IDisposable
 {
-    /// <summary>The file Chrome writes its port and its WebSocket path into once it can be spoken to.</summary>
-    private const string ChannelFile = "DevToolsActivePort";
-
     private const int StderrLinesKept = 5;
+
+    /// <summary>How long one question on the port may take before it counts as not yet answered.</summary>
+    private static readonly TimeSpan AskTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>For the loopback address only, so past any proxy the machine names.</summary>
+    private readonly HttpClient _asking = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = AskTimeout };
 
     private readonly SemaphoreSlim _turn = new(1, 1);
     private Started? _running;
@@ -99,6 +109,11 @@ internal sealed class OwnChrome(
         }
     }
 
+    public void Dispose()
+    {
+        _asking.Dispose();
+    }
+
     /// <summary>
     /// The arguments measured clearing on 27 December 2026. The last three switches keep a window nobody can
     /// see from being slowed down, which matters on a locked server.
@@ -138,14 +153,11 @@ internal sealed class OwnChrome(
     {
         // Kept between runs: a kept profile keeps its cookies and needs no clearing up.
         string profile = Path.Combine(dataFolder, "chrome-profile");
-        string channel = Path.Combine(profile, ChannelFile);
+        int port = FreePort();
 
         Directory.CreateDirectory(profile);
 
-        // A file left by the last Chrome names a port nothing is behind.
-        File.Delete(channel);
-
-        IPluginProcessHandle handle = await process().SpawnAsync(binary, Arguments(FreePort(), profile), ct: ct);
+        IPluginProcessHandle handle = await process().SpawnAsync(binary, Arguments(port, profile), ct: ct);
 
         // Both are read to their end, or Chrome blocks on a full pipe.
         Queue<string> lastWords = new();
@@ -154,7 +166,7 @@ internal sealed class OwnChrome(
 
         try
         {
-            Uri address = await AddressAsync(handle, channel, errors, lastWords, ct);
+            Uri address = await AddressAsync(handle, port, errors, lastWords, ct);
             IDevToolsSocket socket = await connect(address, ct).WaitAsync(startTimeout, time, ct);
 
             logger.LogDebug("Started a Chrome of the plugin's own, process {Id}.", handle.Id);
@@ -171,7 +183,7 @@ internal sealed class OwnChrome(
 
     private async Task<Uri> AddressAsync(
         IPluginProcessHandle handle,
-        string channel,
+        int port,
         Task errors,
         Queue<string> lastWords,
         CancellationToken ct)
@@ -180,9 +192,13 @@ internal sealed class OwnChrome(
 
         while (true)
         {
-            if (Read(channel) is Uri address)
+            if (await (ask ?? AskChromeAsync)(port, ct).WaitAsync(startTimeout, time, ct) is Uri address)
             {
-                return address;
+                // What answers is then spoken to and told where to go, so it has to be on this machine.
+                return address.IsLoopback
+                    ? address
+                    : throw new InvalidOperationException(
+                        $"Chrome's control channel was said to be on {address.Host}, which is not this machine.");
             }
 
             if (handle.HasExited)
@@ -207,31 +223,32 @@ internal sealed class OwnChrome(
                     $"Chrome did not open its control channel within {(int)startTimeout.TotalSeconds} seconds.");
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(100), time, ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(150), time, ct);
         }
     }
 
-    /// <summary>The address in the file, or null while it is not there or not whole yet.</summary>
-    private static Uri? Read(string channel)
+    /// <summary>
+    /// Asks the Chrome on <paramref name="port"/> of this machine for the address of its control channel.
+    /// Null while it has none to give: a connection refused while Chrome is still coming up is not a failure.
+    /// </summary>
+    private async Task<Uri?> AskChromeAsync(int port, CancellationToken ct)
     {
         try
         {
-            if (!File.Exists(channel))
-            {
-                return null;
-            }
+            string body = await _asking.GetStringAsync(
+                $"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}/json/version",
+                ct);
 
-            string[] lines = File.ReadAllLines(channel);
+            using JsonDocument answer = JsonDocument.Parse(body);
 
-            return lines.Length >= 2
-                   && int.TryParse(lines[0], NumberStyles.None, CultureInfo.InvariantCulture, out int port)
-                   && lines[1].StartsWith('/')
-                ? new($"ws://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}{lines[1]}")
+            return answer.RootElement.TryGetProperty("webSocketDebuggerUrl", out JsonElement url)
+                   && Uri.TryCreate(url.GetString(), UriKind.Absolute, out Uri? address)
+                ? address
                 : null;
         }
-        catch (IOException)
+        catch (Exception notYet) when (notYet is HttpRequestException or JsonException
+                                       || (notYet is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            // Still being written.
             return null;
         }
     }
