@@ -387,6 +387,57 @@ public class AbandonedRequestTests : IDisposable
         await Task.WhenAll(talking).ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
+    /// <remarks>
+    /// <para>
+    /// At the end of a download every piece is asked of every peer that has it, and only the first of them
+    /// holds the claim. When that one chokes, what the others have sent of the piece must stay: giving the
+    /// piece back there and then would throw away a piece that is nearly whole in somebody else's hands.
+    /// </para>
+    /// <para>
+    /// Four pieces, so the end of the download from the first request. A longer patience than the other
+    /// tests, so nothing rots while the two peers are being played by hand.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task AtTheEndAChokeDoesNotThrowAwayWhatAnotherPeerIsSendingOfThatPiece()
+    {
+        byte[] content = RandomNumberGenerator.GetBytes(PieceLength * TorrentSession.Pipeline);
+        TorrentMetadata torrent = Torrent(content);
+
+        using CancellationTokenSource stopping = new(Hang.Limit);
+        using TorrentSession leecher = Fresh(torrent, TimeSpan.FromSeconds(8));
+
+        List<Task> talking = [];
+
+        // The first peer is asked for all four, and holds the claim on each.
+        QuietPeer holder = await QuietAsync(leecher, torrent, 0, talking, stopping.Token);
+
+        await UntilAsync(() => holder.Count >= TorrentSession.Pipeline, stopping.Token);
+
+        // The second is asked for one of them as well, with no claim of its own.
+        QuietPeer other = await QuietAsync(leecher, torrent, 1, talking, stopping.Token);
+
+        await UntilAsync(() => other.Count >= 1, stopping.Token);
+
+        (int piece, int offset, int length) = other.First;
+
+        await holder.Connection.SendAsync(PeerMessage.Of(PeerMessageId.Choke), stopping.Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), stopping.Token);
+
+        await other.Connection.SendAsync(
+            PeerMessage.Block(piece, offset, content.AsSpan((piece * PieceLength) + offset, length)),
+            stopping.Token);
+
+        Assert.True(
+            await WithinAsync(() => leecher.Progress().Verified >= 1, TimeSpan.FromSeconds(3), stopping.Token),
+            "the block the second peer sent of a piece the first held was thrown away");
+
+        GC.KeepAlive(holder);
+        GC.KeepAlive(other);
+        await stopping.CancelAsync();
+        await Task.WhenAll(talking).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
     /// <summary>A peer with everything that unchokes and then answers nothing, and what it was asked for.</summary>
     private sealed class QuietPeer(PeerConnection connection)
     {
@@ -439,8 +490,8 @@ public class AbandonedRequestTests : IDisposable
         (Stream quietEnd, Stream ours) = await LoopbackAsync(ct);
 
         PeerConnection?[] introduced = await Task.WhenAll(
-            PeerConnection.IntroduceAsync(quietEnd, Hash(torrent), Id("QUIET" + number), Pieces, dialling: false, ct),
-            PeerConnection.IntroduceAsync(ours, Hash(torrent), Id("LEECH" + number), Pieces, dialling: true, ct));
+            PeerConnection.IntroduceAsync(quietEnd, Hash(torrent), Id("QUIET" + number), torrent.PieceCount, dialling: false, ct),
+            PeerConnection.IntroduceAsync(ours, Hash(torrent), Id("LEECH" + number), torrent.PieceCount, dialling: true, ct));
 
         QuietPeer peer = new(introduced[0]!);
 
@@ -512,7 +563,7 @@ public class AbandonedRequestTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private TorrentSession Fresh(TorrentMetadata torrent)
+    private TorrentSession Fresh(TorrentMetadata torrent, TimeSpan? patience = null)
     {
         string folder = Path.Combine(_folder, "leech");
 
@@ -522,7 +573,7 @@ public class AbandonedRequestTests : IDisposable
 
         disk.Create();
 
-        return new(torrent, disk, new(torrent.PieceCount), patience: Patience);
+        return new(torrent, disk, new(torrent.PieceCount), patience: patience ?? Patience);
     }
 
     private TorrentSession Seeding(TorrentMetadata torrent, byte[] content)

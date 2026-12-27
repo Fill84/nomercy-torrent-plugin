@@ -349,7 +349,8 @@ another show and are left out, as for any search.
      as in a parameter. The fetch puts the stand-in in its place before anything is said about the
      address or decided with it, and writes the key back as it is sent to its own host. A key of fewer
      than sixteen characters is taken out only of an address to its own host: to another host it would
-     not be written back, and a short key can be part of a word.
+     not be written back, and a short key can be part of a word. Two indexers with one key between them,
+     or written down under one id, are each asked with it at their own host.
 
 Every error names the address it failed on, with anything matching
 `api_?key|apikey|passkey|token|secret|rss_?key` blanked out, and without any user name and password. A line

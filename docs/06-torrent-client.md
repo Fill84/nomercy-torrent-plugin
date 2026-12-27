@@ -260,6 +260,9 @@ with a peer connected (found by a read on 27 December 2026, before any version c
 Its pieces stayed claimed until they rotted, so a peer that unchoked again inside the patience found its
 pipeline full and was asked nothing, and the claims it could no longer answer were then counted against
 it. Now the choke frees them, what was assembled of them goes with them, and the unchoke asks afresh.
+At the end of a download only the claim is freed: every piece is then asked of every peer that has it,
+so what is assembled may be another peer's work and stays for it to finish
+(`AbandonedRequestTests.AtTheEndAChokeDoesNotThrowAwayWhatAnotherPeerIsSendingOfThatPiece`).
 
 ## Uploading
 

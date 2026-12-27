@@ -321,6 +321,51 @@ public sealed class IndexerKeysTests : IDisposable
     }
 
     /// <remarks>
+    /// Two indexers at two hosts with one key between them, as one account at two addresses has. A link of
+    /// the second that repeats the key is asked with it: the key is taken for the indexer of the host the
+    /// link goes to, not for whichever indexer was written down first.
+    /// </remarks>
+    [Fact]
+    public async Task ALinkOfTheSecondOfTwoIndexersWithOneKeyIsAskedWithIt()
+    {
+        FakeSecretStore secrets = await Holding(InTheQuery, Key);
+        await secrets.SetAsync(SettingsStore.IndexerApiKey(Elsewhere.Id), Key);
+
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.NotFound);
+        Uri link = new($"https://other.example/dl/{Key}/file");
+
+        FetchResult result = await Fetch(http, secrets).GetAsync(link, gated: false, CancellationToken.None);
+
+        Assert.Equal(link.AbsoluteUri, Assert.Single(http.Attempts).RequestUri!.AbsoluteUri);
+        Assert.DoesNotContain(Key, Assert.IsType<FetchFailure>(result.Failure).ToString(), StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// Two indexers written down under one id share the place their key is stored in and so the stand-in.
+    /// Each is still asked with the key at its own host: the second is not passed over for having the id of
+    /// the first.
+    /// </remarks>
+    [Theory]
+    [InlineData("twin")]
+    [InlineData("")]
+    public async Task TwoIndexersUnderOneIdAreEachAskedWithTheKeyAtTheirOwnHost(string id)
+    {
+        OwnIndexer first = new() { Id = id, Name = "One", Kind = "torznab", Address = "https://mine.example/a?q={query}&k={apikey}" };
+        OwnIndexer second = new() { Id = id, Name = "Two", Kind = "torznab", Address = "https://other.example/b?q={query}&k={apikey}" };
+
+        FakeSecretStore secrets = await Holding(first, Key);
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.OK, "one").Answers(HttpStatusCode.OK, "two");
+        ChallengeAwareFetch fetch = Fetch(http, secrets, indexers: [first, second]);
+
+        await fetch.GetAsync(Asked(first), gated: false, CancellationToken.None);
+        await fetch.GetAsync(Asked(second), gated: false, CancellationToken.None);
+
+        Assert.Equal($"https://mine.example/a?q=Silo&k={Key}", http.Attempts[0].RequestUri!.AbsoluteUri);
+        Assert.Equal($"https://other.example/b?q=Silo&k={Key}", http.Attempts[1].RequestUri!.AbsoluteUri);
+        Assert.True(IndexerKeys.HasAPlaceForAKey(Asked(second)));
+    }
+
+    /// <remarks>
     /// A short key could be part of a word. An address to another host does not get a key back, so there a
     /// short one is left where it stands: the address is asked as it was written.
     /// </remarks>
@@ -383,7 +428,8 @@ public sealed class IndexerKeysTests : IDisposable
         FakeHttp http,
         FakeSecretStore secrets,
         IChallengeSolver? solver = null,
-        IPageSource? pages = null)
+        IPageSource? pages = null,
+        IReadOnlyList<OwnIndexer>? indexers = null)
     {
         FakeGrants grants = new();
         grants.Grant("mine.example");
@@ -402,6 +448,6 @@ public sealed class IndexerKeysTests : IDisposable
             new ClearanceStore(),
             solver,
             pages,
-            keys: new IndexerKeys(() => secrets, [InTheQuery, InThePath, Elsewhere]));
+            keys: new IndexerKeys(() => secrets, indexers ?? [InTheQuery, InThePath, Elsewhere]));
     }
 }

@@ -47,7 +47,7 @@ public sealed class IndexerKeys(Func<IPluginSecretStore> secrets, IReadOnlyList<
     /// query. Braces do not: they are written out as <c>%7B</c> and <c>%7D</c>, in one place and not another.
     /// </remarks>
     private static readonly Regex StandIn = new(
-        "__apikey_(?:[0-9A-F]{2})+__",
+        "__apikey_(?:[0-9A-F]{2})*__",
         RegexOptions.CultureInvariant);
 
     private Held? _held;
@@ -90,24 +90,30 @@ public sealed class IndexerKeys(Func<IPluginSecretStore> secrets, IReadOnlyList<
 
         List<Place> places = [];
 
+        // By id, so two indexers written down under one id are one read. They share the stored key and the
+        // stand-in, and each still has its own host.
+        Dictionary<string, string?> stored = new(StringComparer.Ordinal);
+
         foreach (OwnIndexer indexer in indexers)
         {
             if (!indexer.Address.Contains(Placeholder, StringComparison.OrdinalIgnoreCase)
-                || !Uri.TryCreate(Carried(indexer).Replace("{query}", "q", StringComparison.Ordinal), UriKind.Absolute, out Uri? own)
-                || places.Any(place => place.StandIn == StandInFor(indexer.Id)))
+                || !Uri.TryCreate(Carried(indexer).Replace("{query}", "q", StringComparison.Ordinal), UriKind.Absolute, out Uri? own))
             {
                 continue;
             }
 
-            string? key;
+            if (!stored.TryGetValue(indexer.Id, out string? key))
+            {
+                try
+                {
+                    key = await secrets().GetAsync(SettingsStore.IndexerApiKey(indexer.Id), ct);
+                }
+                catch (Exception unread) when (unread is not OperationCanceledException)
+                {
+                    key = null;
+                }
 
-            try
-            {
-                key = await secrets().GetAsync(SettingsStore.IndexerApiKey(indexer.Id), ct);
-            }
-            catch (Exception unread) when (unread is not OperationCanceledException)
-            {
-                key = null;
+                stored[indexer.Id] = key;
             }
 
             places.Add(new(
@@ -225,7 +231,9 @@ public sealed class IndexerKeys(Func<IPluginSecretStore> secrets, IReadOnlyList<
             string text = address.AbsoluteUri;
             string was = text;
 
-            foreach (Place place in _places)
+            // The indexers of this address's own host first: where two indexers have one key between them,
+            // the key is taken for the one whose host can have it written back.
+            foreach (Place place in _places.OrderByDescending(place => place.IsFor(address)))
             {
                 if (place.Key is null || (place.Key.Length < LongEnoughToBeNoWord && !place.IsFor(address)))
                 {

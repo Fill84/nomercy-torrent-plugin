@@ -94,11 +94,12 @@ public static class Addresses
     /// </summary>
     /// <remarks>
     /// Nothing that ends a host's part of an address may stand in it, so an at sign in a path, in a query or
-    /// in a sentence is not taken for one. Everything else may: a password holds quotes and brackets as
-    /// readily as letters, and one that was left standing for a quote in it is a password in the log.
+    /// in a sentence is not taken for one. Everything else may: a password holds quotes, brackets and at
+    /// signs as readily as letters, and one that was left standing for a quote in it is a password in the
+    /// log. So it runs to the last at sign before the host ends.
     /// </remarks>
     private static readonly Regex UserInfo = new(
-        @"(?<scheme>\b[a-z][a-z0-9+.\-]*://)[^/\s@?#]+@",
+        @"(?<scheme>\b[a-z][a-z0-9+.\-]*://)[^/\s?#]+@",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>

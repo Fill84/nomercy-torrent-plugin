@@ -100,6 +100,9 @@ public class AddressesTests
     [InlineData(
         "Asking http://someone:hun'ter\"2<3>@x.example/api for Silo.",
         "Asking http://x.example/api for Silo.")]
+    [InlineData(
+        "Asking http://someone:p@ss@x.example/api for Silo.",
+        "Asking http://x.example/api for Silo.")]
     public void AUserNameAndPasswordInALineOfTextAreLeftOut(string line, string said)
     {
         Assert.Equal(said, Addresses.RedactText(line));

@@ -665,14 +665,29 @@ public sealed class TorrentSession(
     /// <c>_lock</c>.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The peer is not marked quiet by this: nothing was left unanswered, it said it would not answer.
+    /// </para>
+    /// <para>
+    /// At the end of a download only the claim goes. Every piece is then asked of every peer that has it
+    /// and the first of them holds the claim, so what is assembled may be another peer's work and stays
+    /// for it to finish. A piece nobody finishes is given back by the sweep, as it is for a peer that left.
+    /// </para>
     /// </remarks>
     private void GiveBack(PeerConnection peer)
     {
+        bool askedOfEverybody = _picker.Endgame(verified);
+
         foreach (int piece in _claimedFor.Where(one => one.Value == peer).Select(one => one.Key).ToArray())
         {
-            _building.Remove(piece);
             _claimedFor.Remove(piece);
+
+            if (askedOfEverybody)
+            {
+                continue;
+            }
+
+            _building.Remove(piece);
             _asked.Remove(piece);
         }
     }
