@@ -10,6 +10,14 @@
       "projectUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin",
       "versions": [
         {
+          "version": "0.8.8",
+          "targetAbi": "12.5",
+          "downloadUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin/releases/download/v0.8.8/NoMercy.Plugin.TorrentDownloader-0.8.8.zip",
+          "checksum": "299e14711ebf6fce907279f8a1b717fc534ca7e902576ddb50449cf70bf352c4",
+          "changelog": "Everything that was known to be wrong after 0.8.7 is closed in this version: the client no longer keeps asking a peer that says nothing, an own indexer's API key is used, and the plugin's browser closes when it has nothing to do.",
+          "timestamp": "2026-12-27T04:30:39Z"
+        },
+        {
           "version": "0.8.7",
           "targetAbi": "12.5",
           "downloadUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin/releases/download/v0.8.7/NoMercy.Plugin.TorrentDownloader-0.8.7.zip",
