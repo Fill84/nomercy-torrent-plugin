@@ -344,7 +344,7 @@ public class ChallengeAwareFetchTests
     }
 
     /// <summary>The hosts these tests use, all granted.</summary>
-    private static readonly string[] Hosts = ["mine.example", "predb.me", "www.1337x.to", "extranet.torrentbay.st"];
+    private static readonly string[] Hosts = ["mine.example", "predb.me", "www.1337x.to", "extranet.torrentbay.st", "torrentgalaxy.one"];
 
     /// <remarks>
     /// <para>
@@ -454,6 +454,59 @@ public class ChallengeAwareFetchTests
         Assert.Null(await Fetch(http).PostAsync(new("https://extranet.torrentbay.st/ajax/getSearchMagnet.php"), "a=1", CancellationToken.None));
         Assert.Null(await Fetch(new FakeHttp()).PostAsync(new("https://not.granted.test/ajax/getSearchMagnet.php"), "a=1", CancellationToken.None));
     }
+
+    /// <remarks>
+    /// TorrentGalaxy answers a search without <c>tgok=1</c> with a page that sets it and reloads, measured
+    /// 27 December 2026. Every plain request to its host carries it, the posted form too.
+    /// </remarks>
+    [Fact]
+    public async Task TheCataloguesCookieGoesWithEveryRequestToItsHost()
+    {
+        FakeHttp http = new();
+        http.Answers(HttpStatusCode.OK, "the listing").Answers(HttpStatusCode.OK, "the answer");
+        ChallengeAwareFetch fetch = Fetch(http, clearances: new ClearanceStore(CookieSources));
+
+        await fetch.GetAsync(new("https://torrentgalaxy.one/get-posts/keywords:Silo/"), gated: false, CancellationToken.None);
+        await fetch.PostAsync(new("https://torrentgalaxy.one/ajax"), "a=1", CancellationToken.None);
+
+        Assert.All(http.Attempts, sent => Assert.Equal("tgok=1", Assert.Single(sent.Headers.GetValues("Cookie"))));
+        Assert.Equal(2, http.Attempts.Count);
+    }
+
+    /// <remarks>One header with both: a second <c>Cookie</c> header is one a server may not read.</remarks>
+    [Fact]
+    public async Task TheCataloguesCookieAndAClearanceTravelInOneHeader()
+    {
+        FakeHttp http = new();
+        http.Answers(HttpStatusCode.OK, "the listing").Answers(HttpStatusCode.OK, "the answer");
+        ClearanceStore clearances = new(CookieSources);
+        clearances.Keep("torrentgalaxy.one", new("cookie", "a user agent"));
+        ChallengeAwareFetch fetch = Fetch(http, clearances: clearances);
+
+        await fetch.GetAsync(new("https://torrentgalaxy.one/get-posts/keywords:Silo/"), gated: false, CancellationToken.None);
+        await fetch.PostAsync(new("https://torrentgalaxy.one/ajax"), "a=1", CancellationToken.None);
+
+        Assert.All(
+            http.Attempts,
+            sent => Assert.Equal("tgok=1; cf_clearance=cookie", Assert.Single(sent.Headers.GetValues("Cookie"))));
+        Assert.Equal(2, http.Attempts.Count);
+    }
+
+    [Fact]
+    public async Task AHostWithNoCatalogueCookieIsSentNone()
+    {
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.OK, "a body");
+
+        await Fetch(http, clearances: new ClearanceStore(CookieSources))
+            .GetAsync(new("https://mine.example/x"), gated: false, CancellationToken.None);
+
+        Assert.False(Assert.Single(http.Attempts).Headers.Contains("Cookie"));
+    }
+
+    private static readonly SourceDefinition[] CookieSources =
+    [
+        new("TorrentGalaxy", "site", "https://torrentgalaxy.one/get-posts/keywords:{query}/") { Cookie = "tgok=1" },
+    ];
 
     private static ChallengeAwareFetch Fetch(
         FakeHttp http,

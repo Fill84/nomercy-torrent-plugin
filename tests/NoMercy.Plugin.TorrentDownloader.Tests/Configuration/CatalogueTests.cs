@@ -112,9 +112,42 @@ public class CatalogueTests
         Assert.True(scenesource.CanSearch);
         Assert.Contains("{query}", scenesource.SearchAddress!, StringComparison.Ordinal);
 
-        // Both addresses sit behind the same challenge, and a search treated as
-        // plain HTTP is a 403 the plugin would report as the site refusing it.
-        Assert.True(scenesource.SearchAddressGated);
+    }
+
+    /// <remarks>
+    /// Measured 27 December 2026: the RSS feed is challenged for every plain request and the site's WordPress
+    /// address is not. So it is read there, and needs no browser.
+    /// </remarks>
+    [Fact]
+    public void SceneSourceIsReadThroughItsJsonAddressAndNeedsNoBrowser()
+    {
+        SourceDefinition scenesource = new CatalogueLoader(new CapturingLogger()).Load()
+            .Single(source => source.Name == "SceneSource");
+
+        Assert.Equal("wp-posts", scenesource.Kind);
+        Assert.Equal("https://www.scnsrc.me/wp-json/wp/v2/posts?per_page=40", scenesource.Url);
+        Assert.Equal("https://www.scnsrc.me/wp-json/wp/v2/posts?search={query}&per_page=40", scenesource.SearchUrl);
+        Assert.Equal(SourceRole.Feed | SourceRole.Names, scenesource.Role);
+        Assert.False(scenesource.NeedsABrowser);
+    }
+
+    /// <remarks>Measured 27 December 2026: every plain request is challenged, so none is spent finding out.</remarks>
+    [Fact]
+    public void TorrentDownloadsIsMarkedBehindAChallenge()
+    {
+        SourceDefinition torrentDownloads = new CatalogueLoader(new CapturingLogger()).Load()
+            .Single(source => source.Name == "TorrentDownloads");
+
+        Assert.True(torrentDownloads.SearchAddressGated);
+    }
+
+    [Fact]
+    public void TorrentGalaxyCarriesTheCookieItsOwnPageAsksFor()
+    {
+        IReadOnlyList<SourceDefinition> shipped = new CatalogueLoader(new CapturingLogger()).Load();
+
+        Assert.Equal("tgok=1", shipped.Single(source => source.Name == "TorrentGalaxy").Cookie);
+        Assert.All(shipped.Where(source => source.Name != "TorrentGalaxy"), source => Assert.Null(source.Cookie));
     }
 
     /// <remarks>

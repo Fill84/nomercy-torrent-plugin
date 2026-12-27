@@ -1,3 +1,4 @@
+using NoMercy.Plugin.TorrentDownloader.Core.Sources;
 using NoMercy.Plugin.TorrentDownloader.Core.Sources.Readers;
 using Xunit;
 
@@ -198,6 +199,94 @@ public class DataReaderTests
         Assert.Empty(new EztvApiReader().Read("not json at all", from));
         Assert.Empty(new SrrdbReader().Read(string.Empty, from));
         Assert.Empty(new RssNameReader().Read("<html><body>no feed here</body></html>", from));
+    }
+
+    /// <remarks>
+    /// SceneSource's RSS is challenged for every plain request and its WordPress address is not, measured
+    /// 27 December 2026. These are that address's own answers, saved the same day.
+    /// </remarks>
+    [Fact]
+    public void SceneSourcesNewestPostsAreFortyNamesWithTheirDates()
+    {
+        IReadOnlyList<SourceRow> rows = Posts("scenesource-posts-newest.json");
+
+        Assert.Equal(40, rows.Count);
+        Assert.Equal("Rose of Nevada 2025 UHD BluRay 2160p DTS-HD MA 51 HEVC REMUX-BLoz", rows[0].Title);
+        Assert.All(rows, row => Assert.NotNull(row.Published));
+        Assert.All(rows, row => Assert.NotNull(row.DetailUrl));
+    }
+
+    [Fact]
+    public void SceneSourcesSearchForOneEpisodeNamesTheReleaseAndWhenItWasPosted()
+    {
+        SourceRow row = Assert.Single(Posts("scenesource-posts-search-silo-s02e01.json"));
+
+        Assert.Equal("Silo S02E01 The Engineer 1080p ATVP WEB-DL DDP5 1 Atmos H264-FLUX", row.Title);
+
+        // date_gmt, not the site's own clock five hours behind it.
+        Assert.Equal(new DateTimeOffset(2024, 11, 15, 2, 0, 45, TimeSpan.Zero), row.Published);
+    }
+
+    [Fact]
+    public void SceneSourcesLooseSearchStillCarriesTheReleaseThatWasAskedFor()
+    {
+        Assert.Contains(
+            Posts("scenesource-posts-search-12-12-12-s01e08.json"),
+            row => row.Title == "12 12 12 S01E08 1080p WEB h264-ETHEL");
+    }
+
+    /// <remarks>
+    /// No post captured on 27 December 2026 carries an entity in its title, so this is the captured post with
+    /// one dash written the way WordPress writes it everywhere else in the same answer.
+    /// </remarks>
+    [Fact]
+    public void AnEntityInAPostsTitleIsDecoded()
+    {
+        string body = Fixture("scenesource-posts-search-silo-s02e01.json")
+            .Replace("Atmos H264-FLUX\"}", "Atmos H264&#45;FLUX &#038; more \"}", StringComparison.Ordinal);
+
+        SourceRow row = Assert.Single(PostsReader().Read(body, PostsAddress));
+
+        Assert.Equal("Silo S02E01 The Engineer 1080p ATVP WEB-DL DDP5 1 Atmos H264-FLUX & more", row.Title);
+    }
+
+    /// <remarks>
+    /// A challenge page or an error object in place of the list is not "no posts": read as that, the source
+    /// would be dead with nothing to say so.
+    /// </remarks>
+    [Theory]
+    [InlineData("cloudflare-interstitial-1337x.html")]
+    [InlineData("srrdb-search.json")]
+    public void SomethingThatIsNotAListOfPostsIsAFailureAndNotNoNames(string fixture)
+    {
+        ISourceReader reader = PostsReader();
+
+        UnreadableAnswerException said = Assert.Throws<UnreadableAnswerException>(
+            () => reader.Read(Fixture(fixture), PostsAddress));
+
+        Assert.Equal("It answered something other than a list of posts, so it gave no names.", said.Message);
+    }
+
+    [Fact]
+    public void AnEmptyListOfPostsIsNoNamesAndNoFailure()
+    {
+        Assert.Empty(PostsReader().Read("[]", PostsAddress));
+    }
+
+    private static readonly Uri PostsAddress = new("https://www.scnsrc.me/wp-json/wp/v2/posts?per_page=40");
+
+    private static ISourceReader PostsReader()
+    {
+        ISourceReader? reader = Readers.Shipped().Named("wp-posts");
+
+        Assert.NotNull(reader);
+
+        return reader;
+    }
+
+    private static IReadOnlyList<SourceRow> Posts(string fixture)
+    {
+        return PostsReader().Read(Fixture(fixture), PostsAddress);
     }
 
     private static string Fixture(string name)

@@ -76,6 +76,15 @@ public sealed record SourceDefinition(
     string? Note = null)
 {
     /// <summary>
+    /// A cookie the site asks for before it will answer, written as it is sent, or null for none.
+    /// </summary>
+    /// <remarks>
+    /// Declared in the catalogue because the site's own page sets it from a script, which a plain request never
+    /// runs. TorrentGalaxy is the one that needs it.
+    /// </remarks>
+    public string? Cookie { get; init; }
+
+    /// <summary>
     /// How many pages of one search are worth reading, and the parameter that
     /// asks for the next.
     /// </summary>

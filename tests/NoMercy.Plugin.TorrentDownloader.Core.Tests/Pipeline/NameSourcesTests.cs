@@ -167,4 +167,47 @@ public sealed class NameSourcesTests
             entry => entry.Outcome == ActivityOutcome.Failed && entry.Subject == "PreDB.net" && entry.Detail!.Contains("nobody planned for", StringComparison.Ordinal));
         Assert.Empty(journal.Snapshot().InFlight);
     }
+
+    /// <remarks>
+    /// SceneSource's search is loose: asked for <c>12 12 12 S01E08</c> it answered that release and 39 other
+    /// shows' S01E08 posts. Only what names the episode asked for is kept.
+    /// </remarks>
+    [Fact]
+    public async Task APostsSearchGivesOnlyTheNamesOfTheEpisodeAskedFor()
+    {
+        FakeFetch fetch = new FakeFetch().Answers(
+            "https://www.scnsrc.me/wp-json/wp/v2/posts?search=12+12+12+S01E08&per_page=40",
+            Capture.Fixture("scenesource-posts-search-12-12-12-s01e08.json"));
+        NameSources sources = Over(fetch, sources: [ScenePosts]);
+
+        IReadOnlyList<SourceName> names = await sources.NamesForAsync(
+            Episode(12, "12 12 12", 1, 8, year: 2026),
+            FeedNamesTaken.None,
+            CancellationToken.None);
+
+        Assert.Equal(["12 12 12 S01E08 1080p WEB h264-ETHEL"], names.Select(name => name.Title));
+    }
+
+    [Fact]
+    public async Task APostsFeedAnsweredWithAPageIsAFailedSourceThatSaysSo()
+    {
+        RecordingLedger ledger = new();
+        FakeFetch fetch = new FakeFetch().Answers(ScenePosts.Url, Capture.Fixture("cloudflare-interstitial-1337x.html"));
+        NameSources sources = Over(fetch, ledger: ledger, sources: [ScenePosts]);
+
+        FeedNamesTaken taken = await sources.ReadFeedsAsync([Episode(12, "12 12 12", 1, 8)], CancellationToken.None);
+
+        Assert.True(taken.Failed("SceneSource"));
+        Assert.Equal(
+            "It answered something other than a list of posts, so it gave no names.",
+            Assert.Single(ledger.Answers).Refusal);
+    }
+
+    private static readonly SourceDefinition ScenePosts = new(
+        "SceneSource",
+        "wp-posts",
+        "https://www.scnsrc.me/wp-json/wp/v2/posts?per_page=40")
+    {
+        SearchUrl = "https://www.scnsrc.me/wp-json/wp/v2/posts?search={query}&per_page=40",
+    };
 }

@@ -447,6 +447,25 @@ public class SourceHealthTests
             $"{fixture}: the page is said to carry {PageReleases.CountIn(page)} releases where its reader read {rows}.");
     }
 
+    /// <remarks>
+    /// A page that is not an answer is reported in the reader's own sentence, and the walk goes on to the next
+    /// source rather than ending here.
+    /// </remarks>
+    [Fact]
+    public async Task ACookiePageIsReportedInTheReadersOwnWords()
+    {
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.OK, Fixture("torrentgalaxy-cookie-gate.html"));
+
+        SourceHealthCheck check = await Checking(http).RunAsync(
+            new("TorrentGalaxy", "site", "https://torrentgalaxy.one/get-posts/keywords:{query}/", Reader: "torrentgalaxy"),
+            Term,
+            CancellationToken.None);
+
+        Assert.Equal(SourceCondition.BrokenReader, check.Condition);
+        Assert.Equal("TorrentGalaxy asked for a cookie instead of answering the search, so it gave no rows.", check.Detail);
+        Assert.True(check.Flagged);
+    }
+
     private const string Term = "Silo S03E06";
 
     private static readonly SourceDefinition Limetorrents = new(

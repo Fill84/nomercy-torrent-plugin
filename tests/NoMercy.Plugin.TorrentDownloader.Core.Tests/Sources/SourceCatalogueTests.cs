@@ -89,6 +89,16 @@ public class SourceCatalogueTests
     }
 
     /// <remarks>
+    /// A WordPress listing is a feed, and with a search address a name database, exactly as an RSS feed is.
+    /// </remarks>
+    [Fact]
+    public void AWordPressListingIsAFeedAndWithASearchANameDatabase()
+    {
+        Assert.Equal(SourceRole.Feed, SourceRoles.For("wp-posts", hasSearchAddress: false));
+        Assert.Equal(SourceRole.Feed | SourceRole.Names, SourceRoles.For("wp-posts", hasSearchAddress: true));
+    }
+
+    /// <remarks>
     /// Both addresses. The search host is the half that gets forgotten, and
     /// forgetting it is what left 0.3.4 requesting permission for no host at
     /// all on a default install.

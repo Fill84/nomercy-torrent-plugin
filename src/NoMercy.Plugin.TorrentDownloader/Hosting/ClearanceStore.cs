@@ -11,9 +11,14 @@ namespace NoMercy.Plugin.TorrentDownloader.Hosting;
 /// read back from disk after a restart is a 403 waiting to happen — and a 403
 /// that reads like the site changing its mind.
 /// </remarks>
-public sealed class ClearanceStore
+public sealed class ClearanceStore(IEnumerable<SourceDefinition>? catalogue = null)
 {
     private readonly Lock _lock = new();
+    private readonly IEnumerable<SourceDefinition> _catalogue = catalogue ?? [];
+
+    /// <summary>Stub.</summary>
+    public int Stubbed => _catalogue.Count();
+
     private readonly Dictionary<string, Clearance> _held = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The clearance held for <paramref name="host"/>, if any.</summary>

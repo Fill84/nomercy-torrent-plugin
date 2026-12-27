@@ -490,4 +490,31 @@ public class FindTests
             TimeProvider.System,
             post);
     }
+
+    /// <remarks>
+    /// The standing check: if TorrentGalaxy changes its gate again, the Sources page has to say so.
+    /// </remarks>
+    [Fact]
+    public async Task ACookiePageIsWrittenDownAsTheIndexersRefusal()
+    {
+        RecordingLedger ledger = new();
+        FakeFetch fetch = new FakeFetch().AnswersAnything(Capture.Fixture("torrentgalaxy-cookie-gate.html"));
+        Find find = new(
+            SourceCatalogue.Build([IndexerSites.TorrentGalaxy], [], []),
+            fetch,
+            Readers.Shipped(),
+            new ActivityJournal(),
+            ledger);
+
+        ReleaseCopy[] copies = await find.AskAsync(
+            IndexerSites.TorrentGalaxy,
+            new SearchTerm("Silo S02E01", Exact: false),
+            about: null,
+            CancellationToken.None);
+
+        Assert.Empty(copies);
+        Assert.Equal(
+            "TorrentGalaxy asked for a cookie instead of answering the search, so it gave no rows.",
+            Assert.Single(ledger.Answers).Refusal);
+    }
 }

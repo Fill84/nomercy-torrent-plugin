@@ -1,3 +1,5 @@
+using NoMercy.Plugin.TorrentDownloader.Core.Sources;
+using NoMercy.Plugin.TorrentDownloader.Core.Tests.TestSupport;
 using NoMercy.Plugin.TorrentDownloader.Core.Sources.Readers;
 using Xunit;
 
@@ -239,5 +241,29 @@ public class ReaderTests2
         }
 
         return File.ReadAllText(Path.Combine(directory!.FullName, "tests", "fixtures", $"{name}.html"));
+    }
+
+    /// <remarks>
+    /// Measured 27 December 2026: TorrentGalaxy answered every search with 374 bytes that set a cookie and
+    /// reload. Read as a listing that is nought rows, so the indexer was dead with nothing to say so.
+    /// </remarks>
+    [Fact]
+    public void TorrentGalaxysCookiePageIsAFailureAndNotNothingFound()
+    {
+        UnreadableAnswerException said = Assert.Throws<UnreadableAnswerException>(
+            () => new TorrentGalaxyReader().Read(
+                Capture.Fixture("torrentgalaxy-cookie-gate.html"),
+                new("https://torrentgalaxy.one/get-posts/keywords:Silo/")));
+
+        Assert.Equal("TorrentGalaxy asked for a cookie instead of answering the search, so it gave no rows.", said.Message);
+    }
+
+    [Fact]
+    public void TorrentGalaxyAskedWithItsCookieAnswersTheListing()
+    {
+        IReadOnlyList<string> titles = Capture.Rows("torrentgalaxy-with-cookie-silo-words.html", "torrentgalaxy");
+
+        Assert.NotEmpty(titles);
+        Assert.Contains("Silo S02E01 1080p WEB H264 SuccessfulCrab EZTV", titles);
     }
 }
