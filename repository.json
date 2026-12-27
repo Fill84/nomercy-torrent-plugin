@@ -10,6 +10,14 @@
       "projectUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin",
       "versions": [
         {
+          "version": "0.8.7",
+          "targetAbi": "12.5",
+          "downloadUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin/releases/download/v0.8.7/NoMercy.Plugin.TorrentDownloader-0.8.7.zip",
+          "checksum": "dd5317ff8b030c49846570526a1719781141930548b9bcc804f94701073f43a5",
+          "changelog": "The Sources page says a skipped source in a few words, SceneSource is read wherever it answers, and a plain request no longer calls itself a browser of two years ago.",
+          "timestamp": "2026-12-27T02:17:57Z"
+        },
+        {
           "version": "0.8.6",
           "targetAbi": "12.5",
           "downloadUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin/releases/download/v0.8.6/NoMercy.Plugin.TorrentDownloader-0.8.6.zip",
