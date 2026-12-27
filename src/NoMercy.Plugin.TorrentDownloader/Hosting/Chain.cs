@@ -23,9 +23,9 @@ namespace NoMercy.Plugin.TorrentDownloader.Hosting;
 /// looks dead.
 /// </para>
 /// <para>
-/// One <see cref="HostGate"/> and one set of <see cref="HostTabs"/> for the process,
+/// One <see cref="HostGate"/> and one <see cref="ChallengeBrowser"/> for the process,
 /// or two cadences ticking at once would each keep their own pace against the
-/// same host and each hold their own pages in the host's browser.
+/// same host and each hold their own pages in a browser.
 /// </para>
 /// </remarks>
 public sealed class Chain : IAsyncDisposable
@@ -37,7 +37,8 @@ public sealed class Chain : IAsyncDisposable
     private readonly Readers _readers = Readers.Shipped();
     private readonly ClearanceStore _clearances = new();
     private readonly HttpClient _http;
-    private readonly HostTabs _tabs;
+    private readonly ChallengeBrowser _tabs;
+    private readonly OwnChromeTabs _ownChrome;
     private readonly BrowserSolver _solver;
     private readonly ISourceLedger? _ledger;
     private readonly ITorrentEngine? _engine;
@@ -80,13 +81,18 @@ public sealed class Chain : IAsyncDisposable
         _http = handler is null ? new() : new(handler, disposeHandler: false);
         _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
 
-        // The host's browser, read through the context at each ask rather than
-        // taken now: a context's facade refuses until the owner has approved
-        // the capability, and one approved later must take effect without a
-        // restart (media-server #601, S16-06).
-        _tabs = new(() => context.Browser, _logger);
+        // Both read through the context at each ask rather than taken now: a
+        // context's facade refuses until the owner has approved the capability,
+        // and one approved later must take effect without a restart
+        // (media-server #601, S16-06).
+        ChromeGrant chrome = new(() => context.Process, () => context.Grants, context.DataFolderPath, _logger, chromes);
+        _ownChrome = new(() => context.Process, chrome, context.DataFolderPath, _logger);
+        _tabs = new(new(() => context.Browser, _logger), _ownChrome, chrome);
         _solver = new(_tabs, _logger);
     }
+
+    /// <summary>The server's last refusal to start the plugin's own Chrome, or null.</summary>
+    public string? ChromeRefusal => _ownChrome.LastRefusal;
 
     /// <summary>The sources that ship, built into the assembly.</summary>
     public IReadOnlyList<SourceDefinition> Shipped { get; }
@@ -176,6 +182,9 @@ public sealed class Chain : IAsyncDisposable
         await new HostGrants(_context.Grants, _logger).RequestAsync(
             [.. catalogue.Enabled, .. settings.Indexers.Select(Owned)],
             ct);
+
+        // So a search started without a clearance pass knows whether it has a browser. Asks for nothing.
+        await _tabs.LookAsync(ct);
     }
 
     /// <summary>
@@ -223,6 +232,9 @@ public sealed class Chain : IAsyncDisposable
         {
             return;
         }
+
+        // A Chrome that waits for the owner's yes is asked for before anything is decided about browsers.
+        await _tabs.AskAsync(ct);
 
         // Debug: the decisions behind a search, which is the step the owner sees.
         _logger.LogDebug(
@@ -325,6 +337,13 @@ public sealed class Chain : IAsyncDisposable
             }
         }));
 
+        // What the owner still has to do, though the pass went on: a Chrome waiting for a yes, or one the
+        // server would not start. Read before the close, which forgets a refusal.
+        if (_tabs.Notice is string notice)
+        {
+            _journal.Finished(ActivityStage.Clearance, "Chrome", notice);
+        }
+
         // Everything that could be cleared has been, so the browser has nothing
         // left to do until the next run.
         await _tabs.CloseAllAsync(ct);
@@ -402,8 +421,8 @@ public sealed class Chain : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // Every page of the run goes, and the host stops its Chrome with the last
-        // of them: the browser is the host's to kill, with the plugin.
+        // Every page of the run goes: the plugin's own Chrome is stopped, and the
+        // host stops its own with the last of its pages.
         await _tabs.DisposeAsync();
 
         _http.Dispose();

@@ -2222,7 +2222,8 @@ public sealed class TorrentDownloaderPlugin : IPlugin, IScheduledTaskPlugin, IUi
                 handler: Network,
                 engine: engine,
                 ledger: ledger,
-                logger: Log);
+                logger: Log,
+                chromes: Chromes);
         }
         finally
         {
@@ -2773,25 +2774,34 @@ public sealed class TorrentDownloaderPlugin : IPlugin, IScheduledTaskPlugin, IUi
     }
 
     /// <summary>
-    /// Which sources this machine cannot read for want of a browser, and why. Null where it can run one.
+    /// What the owner has to do about solving challenges, and which sources it concerns. Null when there is
+    /// nothing to say.
     /// </summary>
     /// <remarks>
-    /// Asked of the host through <see cref="HostTabs.Off"/> rather than of the chain: the chain is built
-    /// lazily and rendering a page must not start anything, and the answer is the same for both because it
-    /// is the host's.
+    /// Read off the facades rather than off the chain: the chain is built lazily and rendering a page must
+    /// not start a browser or ask the owner for anything. Only a refusal already met is taken from a chain
+    /// that exists.
     /// </remarks>
     private async Task<BrowserOff?> BrowserOffAsync(CancellationToken ct)
     {
-        // Asked of the host's facade, which starts nothing by being asked: a page
-        // render must not start a browser.
-        if (HostTabs.Off(() => Context.Browser) is not string why)
+        ChromeGrant chrome = new(() => Context.Process, () => Context.Grants, Context.DataFolderPath, Log, Chromes);
+
+        BrowserVerdict verdict = ChallengeBrowser.Verdict(
+            await chrome.LookAsync(ct),
+            _chain?.ChromeRefusal,
+            HostTabs.Off(() => Context.Browser));
+
+        if (verdict.Sentence is null)
         {
             return null;
         }
 
         Settings settings = await Settings.LoadAsync(ct);
 
-        return new(why, [.. Chain.Catalogue(Shipped(), settings).Enabled.Where(source => source.NeedsABrowser).Select(source => source.Name)]);
+        return new(
+            verdict.Sentence,
+            [.. Chain.Catalogue(Shipped(), settings).Enabled.Where(source => source.NeedsABrowser).Select(source => source.Name)],
+            verdict.Off);
     }
 
     /// <summary>

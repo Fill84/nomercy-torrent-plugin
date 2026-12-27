@@ -82,8 +82,9 @@ all.
 | --- | --- | --- | --- |
 | D1 | **JSON and XML through the browser came back as Chrome's viewer.** Every JSON source returned `[]`; an XML feed reported "malformed feed XML: The 'meta' start tag on line 1". | An empty array is a valid answer. | A JSON endpoint fetched through the solver returns the raw body; the fixture is the viewer markup. |
 | D2 | **Polling for a cleared challenge threw `Execution Context was destroyed`** four times in one run. | Logged far away as a source failure. | A navigation during the poll is not a failure; the poll continues. |
-| D3 | **A browser window opened on the owner's desktop.** | Only visible to somebody at the machine. | The hidden stage is created before the browser starts; where none can be hidden, gated sources are skipped and logged. |
+| D3 | **A browser window opened on the owner's desktop.** | Only visible to somebody at the machine. | ~~The hidden stage is created before the browser starts; where none can be hidden, gated sources are skipped and logged.~~ **Changed 27 December 2026.** The plugin's own Chrome is a window placed off the screen (`OwnChromeTests`); the server's browser hides its own. Where neither can run, gated sources are skipped and logged (`docs/07-solver.md`). |
 | D4 | **`[GeneratedRegex]` returned zero matches** where the identical inline `Regex` returned fifty. | Zero rows is what a site with nothing looks like. | The TorrentBay reader is tested against the real capture with a non-zero row count. Prefer `static readonly Regex` in readers. |
+| D5 | **The debugging port was 0.** Chrome announced automation, and no challenge cleared for five weeks. | Nothing said so: each source was reported as not cleared, which is what a site that got harder looks like. | The port argument of the plugin's Chrome is never 0, and it is neither headless nor marked automated (`OwnChromeTests`). |
 
 ## E. Reader-versus-page mismatches
 

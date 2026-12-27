@@ -12,7 +12,8 @@
       "ui",
       "encoder",
       "libraryWrite",
-      "browser.headless"
+      "browser.headless",
+      "process.spawn"
     ],
     "rest": true,
     "ws": false,

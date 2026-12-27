@@ -60,7 +60,7 @@ public sealed class OwnChromeTests : IDisposable
 
     /// <remarks>
     /// Port nought is what makes Chrome announce it is automated, and no challenge then clears
-    /// (<c>docs/10-known-failures.md</c> D7).
+    /// (<c>docs/10-known-failures.md</c> D5).
     /// </remarks>
     [Fact]
     public async Task ChromeIsStartedOnANamedPortOffTheScreenAndNeverHeadlessOrAutomated()

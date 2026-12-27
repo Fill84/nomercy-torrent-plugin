@@ -167,6 +167,66 @@ public sealed class ChallengeBrowserTests : IDisposable
             one => one.Stage == ActivityStage.Clearance && one.Detail == ChallengeBrowser.Approve(waiting));
     }
 
+    /// <remarks>
+    /// The server's browser stands in, and clears nothing: without the line in the journal a run with an
+    /// unapproved or refused Chrome looks like sites failing.
+    /// </remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhereTheServersBrowserStandsInTheJournalStillSaysWhatTheOwnerHasToDo(bool refused)
+    {
+        IReadOnlyList<SourceDefinition> shipped = new CatalogueLoader(new CapturingLogger()).Load();
+        Settings settings = new();
+
+        foreach (SourceDefinition other in shipped.Where(one => one.Name != "1337x"))
+        {
+            settings.DisabledDefaultSources.Add(other.Name);
+        }
+
+        FakeHttp http = new FakeHttp().Answers(
+            HttpStatusCode.Forbidden,
+            "<html><head><title>Just a moment...</title></head></html>",
+            (CloudflareChallenge.MitigatedHeader, "challenge"));
+
+        FakeGrants grants = new();
+        string binary = Binary();
+        PluginRefusal refusal = PluginRefusalMessages.ProcessSpawnUndeclared("test", "chrome");
+
+        if (refused)
+        {
+            grants.Hold(ChromeGrant.Kind, binary);
+        }
+
+        ActivityJournal journal = new();
+
+        await using Chain chain = new(
+            new FakePluginContext
+            {
+                DataFolderPath = _folder,
+                Permits = grants,
+                Hidden = new(),
+                Processes = new() { Refuses = refused ? new(refusal) : null },
+            },
+            journal,
+            shipped,
+            http,
+            chromes: new(_ => [binary], true));
+
+        SourceDefinition gated = shipped.Single(one => one.Name == "1337x");
+        grants.Grant(new Uri((gated.SearchAddress ?? gated.Url).Replace("{query}", "a", StringComparison.Ordinal)).Host);
+
+        await chain.ClearTheWayAsync(settings, CancellationToken.None);
+
+        string expected = refused
+            ? $"{chain.ChromeRefusal?.TrimEnd('.')}, so the server's browser is used instead."
+            : ChallengeBrowser.Approve(binary);
+
+        Assert.Contains(
+            journal.Snapshot().History,
+            one => one.Stage == ActivityStage.Clearance && one.Detail == expected);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

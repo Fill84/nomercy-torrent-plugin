@@ -1,8 +1,10 @@
 # The challenge solver
 
-The plugin drives the hidden browser the media server provides (`IPluginContext.Browser`, media-server
-#601, since `S16-06` on 20 October 2026). It used to download and hide a Chrome of its own; the
-marketplace scan refused everything that took (media-server #476), and the server now does it.
+The plugin starts a Chrome of its own through the server's process facade (`IPluginContext.Process`)
+and drives it over the DevTools protocol, since 27 December 2026. Where it may not, it uses the hidden
+browser the media server provides (`IPluginContext.Browser`, media-server #601), as it did from `S16-06`
+(20 October 2026). Before that it downloaded and hid a Chrome with code the marketplace scan refused
+(media-server #476).
 
 ## What it must do
 
@@ -12,59 +14,29 @@ marketplace scan refused everything that took (media-server #476), and the serve
 4. Earn the clearance a signed form POST is sent with — the POST itself goes over HTTP (below).
 5. Never put a window on anybody's screen.
 
-## No window, on any platform
+## No window on the screen
 
-The host's business (media-server `src/NoMercy.Plugins/Browser/HiddenChrome.cs`, read 20 October 2026):
-on Windows a desktop of its own, on Linux an `Xvfb` display with `setsid`, and nothing anywhere else.
-The host finds a Chrome at `NOMERCY_CHROME_PATH` or installed in the usual place (`Program
-Files\Google\Chrome`, `/usr/bin/google-chrome`, `chromium`, `chromium-browser`); **it downloads none**,
-so the owner's server needs a Chrome installed for the solver to have a browser at all. Whether there is
-one is `IPluginBrowser.IsAvailable`, and why not is `UnavailableReason`, in the host's words: "Chrome is
-not installed on this host.", "Xvfb is not installed on this host.", "A hidden browser window is only
-available on Windows and Linux."
+**The plugin's own Chrome is a real window placed off the screen** (`--window-position=-32000,-32000`).
+The server starts a program with no shell and its output redirected, and nothing else: it can put no
+desktop of its own around a program a plugin starts. So the window is Chrome's own, and it is moved
+where nobody sees it. Not checked: whether the Windows taskbar shows a button for it.
 
-The facade itself is refused outright — before there is a browser to ask — only on a host that wired
-none. Whether the plugin's manifest names `browser.headless` among its hooks and whether the owner has
-approved that capability is checked by the host when a page is **opened** (`PluginCapabilityBroker.Check`
-in `OpenAsync`), not when it says whether it has a browser: `IsAvailable` is true and the first navigation
-throws `PluginRefusedException`. `HostTabs` keeps that refusal for the rest of the run — every later tab
-is refused without asking, and the sentence carries the refusal — and forgets it at the run's end, so an
-approval given in the meantime takes effect on the next run without a restart.
-
-The host's page also aborts every request to a host outside the manifest's `network.hosts` and the
-grants, subresources included. A managed challenge loads its frame and script from
-`challenges.cloudflare.com`, so that host is in the manifest; without it no challenge could clear.
-
-Where the browser is off (GitHub issue 6, 14 October 2026):
-
-- The reason is logged **once** per plugin lifetime, at Warning, by `HostTabs` when a tab is asked for
-  all the same; every later ask is logged at Debug. Before this, every search that met a challenge logged
-  it again. In the ordinary case nothing asks: the clearance pass and the fetch read the sentence first and
-  skip the solve, so the sentence reaches the activity journal and the Sources page rather than the log.
-- The sentence the owner reads is the host's reason followed by what it costs: "Chrome is not installed
-  on this host, so sources behind a challenge are off." (`HostTabs.Off`).
-- A source behind a challenge (`SourceDefinition.NeedsABrowser`) is skipped without a solve being tried,
-  unless the host already holds a clearance, which needs no browser to be read. Its failure is
-  `NoBrowser` and carries the sentence. Every source that is not behind a challenge answers as usual.
-- The run's clearance pass starts no browser; it ends with the sentence in the activity journal.
-- The Sources page names the sources that are off and the sentence, above the table, and the sentence
-  stands in the refusal column of each of those rows. Asking the host whether it has a browser starts
-  nothing, so a page render may ask.
-
-The server's Docker images ship neither `Xvfb` nor the libraries Chrome needs, and headless is not an
-answer (below). NoMercy-Entertainment/nomercy-media-server#597 asks for them in the images.
+The server's browser hides its window itself (media-server
+`src/NoMercy.Plugins/Browser/HiddenChrome.cs`, read 20 October 2026): on Windows a desktop of its own,
+on Linux an `Xvfb` display, and nothing anywhere else.
 
 ## Headless is not used
 
 Measured: headless Chrome does not pass a managed challenge. Every gated source returns the
-interstitial forever.
+interstitial forever. Measured again on 27 December 2026 with `--headless=new`: TorrentBay had not
+cleared after 50 seconds.
 
 ## The server's browser says it is automated, and no challenge clears in it
 
-**Open, and the server's to change.** Stoney's word of 26 December 2026 was that the solver does not
-work, and it does not. Measured on 27 December 2026 with Chrome 159 on Windows, against the catalogue's
-own addresses, with the server's start (`HiddenChrome.cs` of media-server `dev`, compiled as it stands
-into a probe) and the server's page set-up:
+Stoney's word of 26 December 2026 was that the solver does not work, and it did not. Measured on
+27 December 2026 with Chrome 159 on Windows, against the catalogue's own addresses, with the server's
+start (`HiddenChrome.cs` of media-server `dev`, compiled as it stands into a probe) and the server's page
+set-up:
 
 | Chrome started with | Page | `navigator.webdriver` | What the challenge did |
 | --- | --- | --- | --- |
@@ -72,40 +44,109 @@ into a probe) and the server's page set-up:
 | `--remote-debugging-port=0`, the server's | nothing set | `true` | 1337x still there after 30 seconds, a reload and 30 more |
 | `--remote-debugging-port=9347` | nothing set | `false` | 1337x cleared in 6 seconds, with a `cf_clearance` |
 | `--remote-debugging-port=9347` | the server's set-up | `false` | 1337x cleared in 5 seconds, EZTV in 6, TorrentBay in 7, each with a `cf_clearance`; SceneSource put up no challenge that minute |
+| named free port, started plainly as the server starts a granted program, `--headless=new` | nothing set | `false` | does **not** clear: TorrentBay still there after 50 seconds |
+| named free port, started plainly, a real window placed off the screen | nothing set | `false` | clears: TorrentBay in 5.3 seconds, EZTV in 11.4, with a `cf_clearance` |
 
-The port is the one thing that differs between the rows that clear and the rows that do not: the same
-hidden desktop, the same other arguments, a fresh profile each time. Started on port nought, Chrome sets
-`navigator.webdriver`; the challenge then does not clear by itself but puts up a "Verify you are human"
-box and waits for a click nobody makes. The plugin's own browser named its port, which is why every
-measurement before `S16-06` cleared.
+Started on port nought, Chrome sets `navigator.webdriver`; the challenge then does not clear by itself but
+puts up a "Verify you are human" box and waits for a click nobody makes.
 
-- **The plugin cannot change this.** `PluginBrowserOptions` carries a timeout, a user agent, a referer
-  and a locale; how Chrome is started is the host's. Nothing in `BrowserSolver`, `HostTabs` or the
-  manifest is at fault, and nothing in them changed.
-- **The server's page set-up is not in the way.** With a named port the challenge clears with the
-  language header set and every request outside the manifest aborted, `brunhild.challenges.cloudflare.com`
-  and a `data:` address among them. The manifest needs no host added.
-- **What it costs until the server names a port.** On a server that has a Chrome, every source behind a
-  challenge — 1337x, TorrentBay, EZTV, SceneSource, PreDB's search — waits out its challenge and is
-  reported as not cleared. The sources that are not behind one answer as before.
-- **Not measured:** Linux. The server starts Chrome with the same arguments there.
+- **How the server starts its Chrome is the server's**, so the plugin starts its own. The owner's decision
+  of 27 December 2026: it is solved from the plugin, not asked of the server. The last row of the table is
+  what the plugin does.
+- **On a server where the owner has not approved that Chrome**, the server's browser is used as before,
+  and every source behind a challenge waits out its challenge and is reported as not cleared. The
+  Sources page and the activity journal say what to approve.
+- **Not measured:** Linux, for either browser.
 
 ## The browser
 
-- The host's, one per plugin: started on the first page a plugin opens, stopped when the last page is
-  disposed, killed with the plugin. Its profile is a fresh temporary folder per start, so the cookies a
-  page earned live exactly as long as a page of the run does.
+The plugin's own Chrome (`Solver/OwnChrome.cs`, `Solver/OwnChromeTabs.cs`):
+
+- **Started at a tab's first navigation**, never at the ask, by the name of the granted file. Arguments:
+  `--remote-debugging-port=<a free loopback port, never 0>`, `--remote-debugging-address=127.0.0.1`,
+  `--user-data-dir=<data folder>/chrome-profile`, `--no-first-run`, `--no-default-browser-check`,
+  `--disable-background-mode`, `--window-position=-32000,-32000`, `--window-size=1280,1024`,
+  `--disable-features=CalculateNativeWinOcclusion`, `--disable-backgrounding-occluded-windows`,
+  `--disable-renderer-backgrounding`, `about:blank`. The last three switches keep a window nobody can see
+  from being slowed down, which matters on a locked server. No `--headless`, no `--enable-automation`.
+- **The profile is kept between runs.** A kept profile keeps its cookies and needs no clearing up.
+- **Spoken to over the DevTools protocol** (`Solver/DevTools/`), on the WebSocket Chrome names in the
+  `DevToolsActivePort` file of its profile. A command unanswered for 30 seconds fails; a closed channel
+  fails everything waiting. `Runtime.enable` is never sent: nothing needs it, and a site sees an automated
+  browser by it.
+- **One Chrome, one page per host**, kept for the run. A second host opens a second page.
+- **At the run's end** `Browser.close`, up to 5 seconds for the exit, then the process tree is killed. The
+  server kills it too when the plugin stops.
+- **A Chrome that will not start** is not started again until the run ends, and the failure carries the
+  last lines Chrome wrote. It has 60 seconds to open its control channel.
+- **The cookie is asked of the network** (`Network.getCookies`): `cf_clearance` is HttpOnly.
+
+The server's browser, when it is the one used (`Solver/HostTabs.cs`):
+
+- One per plugin: started on the first page a plugin opens, stopped when the last page is disposed,
+  killed with the plugin. Its profile is a fresh temporary folder per start.
 - A page may only go to, and fetch from, a host the manifest's `network.hosts` or a grant names
-  (`BrowserNavigationBlocked` otherwise). Every gated host is in the manifest.
-- One tab per host, kept for the run (`HostTabs`): clearance is issued per host, and two tabs on one
-  host solve the same gate twice. A tab opens its page at its first navigation, never at the ask —
-  opening a page is starting a Chrome, and the solver asks for a tab before it knows where it goes. At
-  the run's end (`Chain.RunEndedAsync`) every page is disposed, which is what lets the host stop Chrome
-  between runs. The plugin's own browser was kept per host for the plugin's life and sixteen Chrome
-  processes were found on the owner's machine with the server stopped; the host now owns that.
-- Navigation waits for `DOMContentLoaded` with the host's thirty-second timeout, and the poll below
-  decides the rest: "load" waits on adverts that never arrive, and "networkidle" waits out the whole
-  timeout because a challenge page keeps talking to its own endpoint.
+  (`BrowserNavigationBlocked` otherwise). Every gated host is in the manifest, and
+  `challenges.cloudflare.com` with them: a managed challenge loads its frame and script from there.
+- Whether the owner approved `browser.headless` is checked when a page is **opened**, not when the server
+  says whether it has a browser. `HostTabs` keeps that refusal for the rest of the run and forgets it at
+  the run's end.
+
+Both keep **one tab per host** (clearance is issued per host, and two tabs on one host solve the same gate
+twice), and both close every page at the run's end (`Chain.RunEndedAsync`). Navigation waits until the
+document is parsed, up to thirty seconds, and the poll below decides the rest: "load" waits on adverts
+that never arrive, and "networkidle" waits out the whole timeout because a challenge page keeps talking to
+its own endpoint.
+
+## Finding and being granted a Chrome
+
+The server runs only the exact file the owner approved. So the plugin finds a Chrome and asks for it
+(`Solver/ChromeGrant.cs`).
+
+- Looked for, in order, each only if the file is there. On Windows `Google\Chrome\Application\chrome.exe`
+  under `%ProgramFiles%`, `%ProgramFiles(x86)%` and `%LOCALAPPDATA%`, then any `chrome.exe` under the data
+  folder's `browser/` (the plugin's own download of before October 2026). On Linux
+  `/usr/bin/google-chrome`, `/usr/bin/chromium`, `/usr/bin/chromium-browser`, then any `chrome` under
+  `browser/`. **Nothing is downloaded.**
+- The manifest names `process.spawn`, and the owner approves the capability and the file. The plugin asks
+  for the file once per plugin lifetime, at the start of a run's clearance pass, with the reason: "Started
+  out of sight to get past the challenge some sources put up. Without it 1337x, TorrentBay, EZTV and the
+  other sources behind a challenge are not read."
+- **On Linux** the own Chrome is used only when the server's environment has a `DISPLAY`: it is a real
+  window and nothing here starts an X display. **Linux was not measured.**
+- A refusal to start it (the capability not approved) is kept for the rest of the run and forgotten at its
+  end, so an approval takes effect on the next run without a restart.
+
+## Which browser a run uses
+
+The plugin's own Chrome when one is granted and on disk; otherwise the server's browser
+(`Solver/ChallengeBrowser.cs`). The sources behind a challenge are off only when neither can hand out a
+tab.
+
+| Standing | What the owner is told |
+| --- | --- |
+| A Chrome was found and is not approved | "The sources behind a challenge are read in a Chrome this plugin starts out of sight. Approve it on the plugin's page in the server's dashboard: {path}." |
+| No Chrome found, and the server has no browser | "The sources behind a challenge need a Chrome on this server, and none was found. Install Google Chrome; the plugin then asks to use it." |
+| The server refused to start it | the server's refusal, then "so sources behind a challenge are off." — or "so the server's browser is used instead." where it has one |
+| No own Chrome possible here, and the server has no browser | the server's reason, then "so sources behind a challenge are off." |
+
+The first is said even where the server has a browser, because no challenge clears in that one. It then
+switches nothing off on the Sources page: it is a line above the table.
+
+### Where the browser is off
+
+- The server's reason is logged **once** per plugin lifetime, at Warning, by `HostTabs` when a tab is
+  asked for all the same; every later ask is logged at Debug (GitHub issue 6, 14 October 2026).
+- A source behind a challenge (`SourceDefinition.NeedsABrowser`) is skipped without a solve being tried,
+  unless a clearance is already held, which needs no browser to be read. Its failure is `NoBrowser` and
+  carries the sentence. Every source that is not behind a challenge answers as usual.
+- The run's clearance pass starts no browser; it ends with the sentence in the activity journal.
+- The Sources page names the sources that are off and the sentence, above the table, and the sentence
+  stands in the refusal column of each of those rows. Drawing the page starts nothing and asks the owner
+  for nothing.
+
+The server's Docker images ship neither `Xvfb` nor the libraries Chrome needs.
+NoMercy-Entertainment/nomercy-media-server#597 asks for them in the images.
 
 ## The body, not a picture of it
 
@@ -118,7 +159,7 @@ The body is re-fetched **inside the page** with `fetch()` and the text returned.
 ## Clearing a challenge
 
 - Poll until cleared, up to `SolveTimeout` (default 45 seconds).
-- A navigation during the poll is the page doing what it is supposed to do. The host's page answers a
+- A navigation during the poll is the page doing what it is supposed to do. Both browsers' pages answer a
   read made during one as a page not there yet (empty content, not loaded) rather than throwing; a
   driver that throws `Execution Context was destroyed` is caught and polled on. 0.3.4 logged it four
   times in one run as a source failure.
@@ -185,6 +226,6 @@ its addresses needs it.
 
 ## What is visible
 
-Whether the host has a browser and why not, challenge met on which host, cleared or not and after how
+Which browser there is and why not, challenge met on which host, cleared or not and after how
 long, clearance kept, clearance spent — all to the activity journal, so the dashboard can say "waiting
 on eztvx.to, 45s". A page opened for a host goes to the log at Debug.

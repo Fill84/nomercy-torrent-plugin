@@ -30,7 +30,7 @@ public sealed record SourceReport(
 /// <summary>
 /// The sources a machine with no browser cannot read, and the plain-words reason.
 /// </summary>
-/// <param name="Why">The sentence the owner is told, from <c>HostTabs.Off</c>: the host's reason, then what it costs.</param>
+/// <param name="Why">The sentence the owner is told, from <c>ChallengeBrowser.Verdict</c>.</param>
 /// <param name="Sources">The sources behind a challenge, which are the ones that are off.</param>
 /// <param name="Off">Whether those sources are off. False is a notice: the owner has something to do, and another browser is tried meanwhile.</param>
 public sealed record BrowserOff(string Why, IReadOnlyCollection<string> Sources, bool Off = true);
@@ -129,7 +129,7 @@ public static class SourcesView
                 2,
                 Ui.Text(
                     "sources-browser-off",
-                    $"{browserOff.Why} Off: {string.Join(", ", browserOff.Sources)}.",
+                    browserOff.Off ? $"{browserOff.Why} Off: {string.Join(", ", browserOff.Sources)}." : browserOff.Why,
                     "caption"));
         }
 
@@ -157,7 +157,7 @@ public static class SourcesView
     /// <summary>Whether this source is one the browser being off has switched off.</summary>
     private static bool IsOff(string name, BrowserOff? browserOff)
     {
-        return browserOff is not null && browserOff.Sources.Contains(name, StringComparer.OrdinalIgnoreCase);
+        return browserOff is { Off: true } && browserOff.Sources.Contains(name, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
