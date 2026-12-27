@@ -127,6 +127,63 @@ public sealed class ChallengeBrowserTests : IDisposable
             ChallengeBrowser.Verdict(new(ChromeStanding.Usable, "c"), Refusal, null));
     }
 
+    /// <remarks>
+    /// <strong>G7.</strong> A browser that will not start is a host that was not cleared. The journal said
+    /// "cleared without a cookie, so its pages come from the browser" of each such host, counted it as
+    /// cleared, and closed the pass with "1 cleared": the Activity page of a run whose browser never came up
+    /// read as a run that went well.
+    /// </remarks>
+    [Fact]
+    public async Task AHostWhoseSolveFailedIsJournalledAsNotClearedWithItsReason()
+    {
+        IReadOnlyList<SourceDefinition> shipped = new CatalogueLoader(new CapturingLogger()).Load();
+        Settings settings = new();
+
+        foreach (SourceDefinition other in shipped.Where(one => one.Name != "1337x"))
+        {
+            settings.DisabledDefaultSources.Add(other.Name);
+        }
+
+        SourceDefinition gated = shipped.Single(one => one.Name == "1337x");
+        Uri address = new((gated.SearchAddress ?? gated.Url).Replace("{query}", "a", StringComparison.Ordinal));
+
+        FakeHttp http = new FakeHttp().Answers(
+            HttpStatusCode.Forbidden,
+            "<html><head><title>Just a moment...</title></head></html>",
+            (CloudflareChallenge.MitigatedHeader, "challenge"));
+
+        FakeGrants grants = new();
+        grants.Grant(address.Host);
+
+        string binary = Binary();
+        grants.Hold(ChromeGrant.Kind, binary);
+
+        ActivityJournal journal = new();
+
+        await using Chain chain = new(
+            new FakePluginContext
+            {
+                DataFolderPath = _folder,
+                Permits = grants,
+                Hidden = new() { Reason = HostReason },
+                Processes = new() { DiesSaying = "The profile appears to be in use." },
+            },
+            journal,
+            shipped,
+            http,
+            chromes: new(_ => [binary], true));
+
+        await chain.ClearTheWayAsync(settings, CancellationToken.None);
+
+        ActivitySnapshot after = journal.Snapshot();
+        string[] said = [.. after.History.Where(one => one.Stage == ActivityStage.Clearance).Select(one => one.Detail ?? string.Empty)];
+
+        Assert.DoesNotContain(said, one => one.Contains("cleared without a cookie", StringComparison.Ordinal));
+        Assert.Contains(said, one => one.Contains("did not load", StringComparison.Ordinal)
+                                     && one.Contains("The profile appears to be in use.", StringComparison.Ordinal));
+        Assert.Contains("0 cleared, 1 not cleared, and the browser closed", said);
+    }
+
     [Fact]
     public async Task TheClearancePassAsksForTheChromeAndSaysInTheJournalThatItIsWaiting()
     {

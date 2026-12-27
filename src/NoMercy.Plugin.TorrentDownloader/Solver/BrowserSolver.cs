@@ -69,6 +69,24 @@ public sealed class BrowserSolver(
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _oneAtATime =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The reason the last solve of a host failed, until a solve of it clears.</summary>
+    private readonly ConcurrentDictionary<string, string> _unsolved = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Why the last solve for this host did not clear its challenge, or null when it cleared.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="SolveAsync"/> answers null for two things that are not alike: a challenge that cleared and
+    /// left no cookie to replay, and a challenge that was never solved — no browser, a page that would not
+    /// load, an interstitial still there after the reload. The run's clearance pass wrote both down as
+    /// "cleared without a cookie", so a browser that would not start read as every host cleared. This is how
+    /// a caller tells them apart, without a third answer on a port every solver implements.
+    /// </remarks>
+    public string? WhyUnsolved(string host)
+    {
+        return _unsolved.GetValueOrDefault(host);
+    }
+
     public async Task<Clearance?> SolveAsync(Uri url, CancellationToken ct)
     {
         SemaphoreSlim turn = TurnOn(url.Host);
@@ -100,19 +118,24 @@ public sealed class BrowserSolver(
             // Debug: the browser has already said why it is not there, once, at Warning. Repeating it per host
             // buried that line under a copy for every challenge of every search.
             logger.LogDebug("No browser, so the challenge on {Host} was not attempted.", url.Host);
+            _unsolved[url.Host] = "No browser was there to clear it.";
 
             return null;
         }
 
         logger.LogDebug("Opening {Host} in the browser to clear its challenge.", url.Host);
 
-        if (!await Navigate(tab, url, ct))
+        if (await Navigate(tab, url, ct) is string notLoaded)
         {
+            _unsolved[url.Host] = $"{url.Host} did not load: {notLoaded}";
+
             return null;
         }
 
         if (await WaitForClear(tab, url, ct))
         {
+            _unsolved.TryRemove(url.Host, out _);
+
             return await ClearanceFrom(tab, url.Host, ct);
         }
 
@@ -124,13 +147,19 @@ public sealed class BrowserSolver(
 
         if (await WaitForClear(tab, url, ct))
         {
+            _unsolved.TryRemove(url.Host, out _);
+
             return await ClearanceFrom(tab, url.Host, ct);
         }
+
+        int waited = (int)_timeout.TotalSeconds * 2;
 
         logger.LogWarning(
             "The challenge on {Host} did not clear after {Seconds} seconds and one reload, so it was not read.",
             url.Host,
-            (int)_timeout.TotalSeconds * 2);
+            waited);
+
+        _unsolved[url.Host] = $"The challenge on {url.Host} did not clear after {waited} seconds and one reload.";
 
         return null;
     }
@@ -166,7 +195,7 @@ public sealed class BrowserSolver(
             return null;
         }
 
-        if (!await Navigate(tab, url, ct))
+        if (await Navigate(tab, url, ct) is not null)
         {
             // Chrome does not show a feed, it downloads one, and a navigation
             // to a download is aborted — so the address carrying the answer is
@@ -180,7 +209,7 @@ public sealed class BrowserSolver(
             // page, which is how every other non-HTML body already comes back.
             Uri site = new(url.GetLeftPart(UriPartial.Authority) + "/");
 
-            if (!await Navigate(tab, site, ct) || !await WaitForClear(tab, site, ct))
+            if (await Navigate(tab, site, ct) is not null || !await WaitForClear(tab, site, ct))
             {
                 return null;
             }
@@ -210,8 +239,8 @@ public sealed class BrowserSolver(
     }
 
     /// <summary>
-    /// Goes to <paramref name="url"/>, and answers false rather than throwing
-    /// when it will not load.
+    /// Goes to <paramref name="url"/>, and answers why it would not load rather
+    /// than throwing: null is a page that loaded.
     /// </summary>
     /// <remarks>
     /// A navigation that times out is an ordinary outcome for a site behind a
@@ -221,19 +250,19 @@ public sealed class BrowserSolver(
     /// down whatever asked. A site that did not answer is a site that did not
     /// answer.
     /// </remarks>
-    private async Task<bool> Navigate(IBrowserTab tab, Uri url, CancellationToken ct)
+    private async Task<string?> Navigate(IBrowserTab tab, Uri url, CancellationToken ct)
     {
         try
         {
             await tab.GoToAsync(url, ct);
 
-            return true;
+            return null;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             logger.LogWarning("{Host} did not load: {Reason}", url.Host, exception.Message);
 
-            return false;
+            return exception.Message;
         }
     }
 

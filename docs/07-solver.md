@@ -297,3 +297,9 @@ its addresses needs it.
 Which browser there is and why not, challenge met on which host, cleared or not and after how
 long, clearance kept, clearance spent — all to the activity journal, so the dashboard can say "waiting
 on eztvx.to, 45s". A page opened for a host goes to the log at Debug.
+
+A solve that gives no clearance is one of two things, and the journal says which: the challenge cleared
+and left no cookie, so the host's pages come from the browser; or it was not solved, with the reason — no
+browser, the page did not load and why, the challenge still there after the reload
+(`BrowserSolver.WhyUnsolved`). The run's clearance pass counts the second as not cleared and closes with
+"3 cleared, 1 not cleared, and the browser closed". Until 28 December 2026 it wrote both down as cleared.

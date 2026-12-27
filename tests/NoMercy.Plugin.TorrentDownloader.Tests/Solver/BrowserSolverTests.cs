@@ -444,6 +444,68 @@ public class BrowserSolverTests
         await waiting.WaitAsync(Hang.Limit, CancellationToken.None);
     }
 
+    /// <remarks>
+    /// <strong>G7.</strong> A solve that gives no clearance has two meanings: the challenge cleared and left
+    /// no cookie, or it was never solved. The run's clearance pass wrote both down as "cleared without a
+    /// cookie", so a browser that would not start read as every host cleared. The solver says which.
+    /// </remarks>
+    [Fact]
+    public async Task APageThatWillNotLoadIsASolveThatFailedAndSaysWhy()
+    {
+        FakeTabs tabs = new();
+        tabs.Tab("torrentbay.st").FailsToLoad("Navigation timeout of 30000 ms exceeded");
+
+        BrowserSolver solver = Solver(tabs);
+
+        Assert.Null(await solver.SolveAsync(new("https://torrentbay.st/browse/"), CancellationToken.None));
+
+        string? why = solver.WhyUnsolved("torrentbay.st");
+
+        Assert.Contains("did not load", why, StringComparison.Ordinal);
+        Assert.Contains("Navigation timeout of 30000 ms exceeded", why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AChallengeThatWillNotClearIsASolveThatFailedAndSaysWhy()
+    {
+        FakeTimeProvider clock = new();
+        FakeTabs tabs = new();
+        tabs.Tab("torrentbay.st").Shows(Challenge);
+
+        BrowserSolver solver = Solver(tabs, clock);
+        Task<Clearance?> solving = solver.SolveAsync(new("https://torrentbay.st/browse/"), CancellationToken.None);
+
+        for (int tick = 0; tick < 10; tick++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Null(await solving.WaitAsync(Hang.Limit));
+        Assert.Contains("did not clear", solver.WhyUnsolved("torrentbay.st"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WithNoBrowserTheSolveSaysThereWasNone()
+    {
+        BrowserSolver solver = Solver(new FakeTabs { HasBrowser = false });
+
+        Assert.Null(await solver.SolveAsync(new("https://predb.me/"), CancellationToken.None));
+        Assert.Contains("no browser", solver.WhyUnsolved("predb.me"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <remarks>Cleared, with nothing to replay: not a failure, and nothing to say about one.</remarks>
+    [Fact]
+    public async Task AChallengeThatClearsWithoutACookieIsNotAFailure()
+    {
+        FakeTabs tabs = new();
+        tabs.Tab("predb.me").Shows("<html><body><p>the real page</p></body></html>");
+
+        BrowserSolver solver = Solver(tabs);
+
+        Assert.Null(await solver.SolveAsync(new("https://predb.me/?search=Silo"), CancellationToken.None));
+        Assert.Null(solver.WhyUnsolved("predb.me"));
+    }
+
     private static BrowserSolver Solver(FakeTabs tabs, TimeProvider? clock = null)
     {
         return new(

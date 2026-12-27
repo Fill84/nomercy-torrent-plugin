@@ -291,6 +291,9 @@ public sealed class Chain : IAsyncDisposable
         // itself and takes the browser with it — measured that day as Chrome
         // going up and down five times in a row, which is five cold starts and
         // five challenges met from nothing.
+        int cleared = 0;
+        int notCleared = 0;
+
         await Task.WhenAll(needing.Select(async address =>
         {
             _journal.Started(ActivityStage.Clearance, address.Host, "clearing its challenge in the browser");
@@ -299,15 +302,27 @@ public sealed class Chain : IAsyncDisposable
             {
                 Clearance? earned = await _solver.SolveAsync(address, ct);
 
-                _journal.Counted(RunCounter.SitesCleared);
-
                 if (earned is not null)
                 {
+                    Interlocked.Increment(ref cleared);
+                    _journal.Counted(RunCounter.SitesCleared);
                     _clearances.Keep(address.Host, earned);
                     _journal.Finished(ActivityStage.Clearance, address.Host, "cleared, and its cookie kept");
                 }
+                else if (_solver.WhyUnsolved(address.Host) is string why)
+                {
+                    // No clearance because nothing cleared: no browser, a page that would not load, a
+                    // challenge still there. Said as that, and counted as that: it used to be written down as
+                    // cleared without a cookie, which is the one thing it was not.
+                    Interlocked.Increment(ref notCleared);
+                    _journal.Counted(RunCounter.SitesFailed);
+                    _journal.Failed(ActivityStage.Clearance, address.Host, why);
+                }
                 else
                 {
+                    Interlocked.Increment(ref cleared);
+                    _journal.Counted(RunCounter.SitesCleared);
+
                     _logger.LogDebug(
                         "{Host} cleared without a cookie, so its pages come from the browser.",
                         address.Host);
@@ -323,6 +338,7 @@ public sealed class Chain : IAsyncDisposable
                 // One host is one host. What it costs is that host meeting its
                 // challenge again when it is really asked.
                 _logger.LogDebug(wrong, "The challenge on {Host} could not be cleared up front.", address.Host);
+                Interlocked.Increment(ref notCleared);
                 _journal.Counted(RunCounter.SitesFailed);
                 _journal.Failed(ActivityStage.Clearance, address.Host, wrong.Message);
             }
@@ -342,7 +358,9 @@ public sealed class Chain : IAsyncDisposable
         _journal.Finished(
             ActivityStage.Clearance,
             pass,
-            $"{needing.Length} cleared, and the browser closed");
+            notCleared == 0
+                ? $"{cleared} cleared, and the browser closed"
+                : $"{cleared} cleared, {notCleared} not cleared, and the browser closed");
     }
 
     /// <summary>The whole search chain: names, indexers, decision, grab.</summary>
