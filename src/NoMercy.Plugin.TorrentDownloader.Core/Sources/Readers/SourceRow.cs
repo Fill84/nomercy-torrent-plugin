@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -101,9 +102,14 @@ public static class Html
     /// the nodes glues them together — 1337x does this, and lost the release
     /// group to it.
     /// </remarks>
+    /// <remarks>
+    /// Decoded twice, and no more. A site that escapes a title it had already stored escaped sends
+    /// <c>&amp;amp;eacute;</c> for one letter (SceneSource's WordPress, 27 December 2026), and a release name
+    /// carries no reference by intent. A second pass over text with none left changes nothing.
+    /// </remarks>
     public static string Text(string markup)
     {
-        return Decode(Spaces.Replace(Tags.Replace(markup, Gap), " ").Trim());
+        return Decode(Decode(Spaces.Replace(Tags.Replace(markup, Gap), " ").Trim()));
     }
 
     /// <summary>
@@ -144,41 +150,47 @@ public static class Html
     }
 
     /// <summary>
-    /// A number written as an entity: <c>&amp;#45;</c> for a dash.
+    /// A character reference: <c>&amp;#45;</c>, <c>&amp;#x2D;</c> or <c>&amp;amp;</c>.
     /// </summary>
     /// <remarks>
-    /// srrDB writes every dash in a release name this way, so
+    /// srrDB writes every dash in a release name as a number, so
     /// <c>Persiana_Jones&amp;#45;Una_Vita</c> is a name that matches nothing at
     /// all until it is decoded — and a scene name is mostly dashes.
     /// </remarks>
-    private static readonly Regex Numeric = new(
-        "&#(x?)([0-9a-fA-F]+);",
+    private static readonly Regex Reference = new(
+        "&(#x?[0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    /// <summary>The handful of entities a release name really contains.</summary>
+    /// <summary><paramref name="text"/> with its character references decoded, in one pass.</summary>
     public static string Decode(string text)
     {
-        return Numeric.Replace(text, match =>
-            {
-                NumberStyles style = match.Groups[1].Value.Length > 0 ? NumberStyles.AllowHexSpecifier : NumberStyles.None;
+        return Reference.Replace(text, Character);
+    }
 
-                // A reference that names no character is left as written, which
-                // says more than a question mark: too long a number, letters in
-                // a decimal one, past the last code point, or half a surrogate
-                // pair. A throw here would cost the source every row it answered.
-                return int.TryParse(match.Groups[2].Value, style, CultureInfo.InvariantCulture, out int code)
-                       && code > 0
-                       && Rune.IsValid(code)
-                    ? char.ConvertFromUtf32(code)
-                    : match.Value;
-            })
-            .Replace("&amp;", "&", StringComparison.Ordinal)
-            .Replace("&#039;", "'", StringComparison.Ordinal)
-            .Replace("&apos;", "'", StringComparison.Ordinal)
-            .Replace("&quot;", "\"", StringComparison.Ordinal)
-            .Replace("&lt;", "<", StringComparison.Ordinal)
-            .Replace("&gt;", ">", StringComparison.Ordinal)
-            .Replace("&nbsp;", " ", StringComparison.Ordinal);
+    /// <summary>The character one reference names, or the reference as written when it names none.</summary>
+    /// <remarks>
+    /// Left as written says more than a question mark: too long a number, letters in a decimal one, past the
+    /// last code point, half a surrogate pair, or a word nothing knows. A throw here would cost the source
+    /// every row it answered.
+    /// </remarks>
+    private static string Character(Match reference)
+    {
+        string name = reference.Groups[1].Value;
+
+        if (name[0] != '#')
+        {
+            // A plain space, not the one that does not break: a release name is split on spaces.
+            return name == "nbsp" ? " " : WebUtility.HtmlDecode(reference.Value);
+        }
+
+        bool hexadecimal = name.Length > 1 && name[1] == 'x';
+        NumberStyles style = hexadecimal ? NumberStyles.AllowHexSpecifier : NumberStyles.None;
+
+        return int.TryParse(name.AsSpan(hexadecimal ? 2 : 1), style, CultureInfo.InvariantCulture, out int code)
+               && code > 0
+               && Rune.IsValid(code)
+            ? char.ConvertFromUtf32(code)
+            : reference.Value;
     }
 
     /// <summary>An absolute address for <paramref name="href"/>, or null when it is not one.</summary>
