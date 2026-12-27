@@ -70,8 +70,14 @@ had given 28 in November before that day.
   PreDB's feed and SceneSource's feed and search were challenged; on this version they gave 40, 40 and 1
   names and no unmarked address failed; from beast-unit the same addresses answer the new user agent.
   0 warnings, 1,743 tests passed, format clean.
-- **Current:** `S18-05`, 0.8.7 seen on beast-unit: SceneSource's row with names and no refusal, and the
-  Sources page as it now reads.
+- **`S18-05`, 0.8.7 seen on beast-unit, done** (27 December 2026). Tag `v0.8.7` on both forges, the build
+  run green, the Marketplace built, scanned and signed it, and the server installed it through the
+  catalogue page with nothing to approve again. The first run under it, 02:26 UTC: SceneSource gave 40 names
+  in 0.8 seconds with no browser and no refusal (under 0.8.6: "did not clear"); PreDB 40, srrDB 100,
+  PreDB.net 20. The Sources page then showed no refusal on any of the thirteen sources and no instruction
+  anywhere.
+- **`S18` is finished.** Not yet seen on beast-unit: a grab that came from a source behind a challenge —
+  the two episodes it searches for have no release anywhere. Open, each its own slice, as listed above.
 
 **16 October 2026: `S17` — the plugin finished, on the owner's word that day.** `SPRINTS.md` § S17.
 Media-server #599 and #600 are closed, so `S15-04` is unblocked. `S17-02` is done and
