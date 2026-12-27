@@ -485,6 +485,7 @@ public sealed class TorrentSession(
                 // whoever dials in next.
                 _ledgers.Remove(peer);
                 _metadataIds.Remove(peer);
+                _quiet.Remove(peer);
 
                 // And its claims stop counting against it, so the peer that
                 // takes its place is not held to a pipeline full of pieces
@@ -584,6 +585,13 @@ public sealed class TorrentSession(
         lock (_lock)
         {
             Count(peer, message);
+
+            // A block, or an unchoke after a choke: a peer that is there. Whatever it let rot before, it is
+            // asked again from here.
+            if (message.Id is PeerMessageId.Piece or PeerMessageId.Unchoke)
+            {
+                _quiet.Remove(peer);
+            }
         }
 
         switch (message.Id)
@@ -615,6 +623,26 @@ public sealed class TorrentSession(
     /// choking was never counted, and rarest-first picked at random (<c>S14-04</c>, <c>RarestFirstTests</c>).
     /// </remarks>
     private readonly Dictionary<PeerConnection, Bitfield> _counted = [];
+
+    /// <summary>
+    /// The peers that let a request rot, until they show themselves again. Under <c>_lock</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A piece that sat unanswered is given back (<see cref="Abandoned"/>), and the beat that gives it back
+    /// asks the peer it is beating for. That was the very peer that let it rot: measured on 28 December 2026,
+    /// three peers that stayed connected, unchoked and silent were each asked for four fresh pieces every
+    /// time their four came back — twenty-four requests in six seconds on a patience of one. A peer that is
+    /// gone but has not hung up so kept a pipeline of pieces out of everybody else's reach for as long as it
+    /// stayed, and at the end of a download the last pieces went round between such peers.
+    /// </para>
+    /// <para>
+    /// So such a peer is asked for nothing more until it does something only a peer that is there does: it
+    /// sends a block, late or not, or it unchokes again. It is not hung up on. It may have a block on its
+    /// way, and what it has still counts for which pieces are rare.
+    /// </para>
+    /// </remarks>
+    private readonly HashSet<PeerConnection> _quiet = [];
 
     /// <summary>
     /// Answers a peer's <c>ut_metadata</c> request with a piece of the info dictionary, or refuses it.
@@ -735,7 +763,9 @@ public sealed class TorrentSession(
                 }
             }
 
-            while (held + asking.Count < Pipeline)
+            // The sweep above has run, so what a quiet peer let rot is back for the others. It is asked for
+            // nothing more itself until it shows it is there (_quiet).
+            while (!_quiet.Contains(peer) && held + asking.Count < Pipeline)
             {
                 int? next = _picker.Next(verified, peer.Has, _building.Keys.ToHashSet(), _random);
 
@@ -884,6 +914,13 @@ public sealed class TorrentSession(
                 _log.Debug(
                     $"{torrent.Name}: piece {piece} sat unanswered for {waited.TotalSeconds:0} seconds with "
                     + $"{(_claimedFor.TryGetValue(piece, out PeerConnection? quiet) ? quiet.Introduction.Client : "a peer")}, so it is offered to somebody else.");
+            }
+
+            // Whoever it was asked of said nothing in all that time, and is asked for nothing more until it
+            // does (_quiet).
+            if (_claimedFor.TryGetValue(piece, out PeerConnection? rotted))
+            {
+                _quiet.Add(rotted);
             }
 
             _building.Remove(piece);

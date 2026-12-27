@@ -234,9 +234,20 @@ with peers joining and leaving the marked pieces pile up until the picker has no
 anybody. That is a download sitting at nought bytes a second with seeds on it, which is what
 happened on 22 August 2026.
 
-Every request this client makes is made in answer to a message, so a peer that goes quiet is never
-asked again on its own. Each connection therefore has a beat — a quarter of the patience above — on
-which it asks again.
+Every request this client makes is made in answer to a message, so nothing is given back, and nobody
+is asked for what came back, while no message arrives. Each connection therefore has a beat — a quarter
+of the patience above — on which the sweep runs and the peer is asked for what it can be asked for.
+
+**A peer that let a request rot is asked for nothing more until it shows it is there.** The beat asks
+the peer it beats for, and that was the very peer that had just let its pieces rot. Measured on
+28 December 2026 with three peers that stayed connected, unchoked and silent: each was asked for four
+fresh pieces every time its four were given back — twenty-four requests in six seconds on a patience of
+one. A peer that is gone but has not hung up so kept a pipeline of pieces out of everybody else's reach
+for as long as it stayed, and at the end of a download the last pieces went round between such peers.
+Now such a peer is marked quiet when a piece asked of it is given back, and is asked again once it
+sends a block, late or not, or unchokes again. It is not hung up on: a block may be on its way, and
+what it has still counts for which pieces are rare. A peer that is only slow loses the mark with its
+next block.
 
 ## Uploading
 
