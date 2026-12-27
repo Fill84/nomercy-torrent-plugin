@@ -97,10 +97,33 @@ public sealed class BrowserSolver(
         {
             return await SolvingAsync(url, ct);
         }
+        catch (Exception exception) when (IsTheBrowserGoing(exception, ct))
+        {
+            // Seen once with Edge: its control channel closed in the middle of a
+            // solve. That is a solve that failed, with its reason, the same as a
+            // page that would not load. Letting it through took down whoever had
+            // asked, and the next page starts another browser anyway.
+            logger.LogWarning("The browser went away while {Host} was being cleared: {Reason}", url.Host, exception.Message);
+            _unsolved[url.Host] = $"The browser went away while {url.Host} was being cleared: {exception.Message}";
+
+            return null;
+        }
         finally
         {
             turn.Release();
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> is the browser failing, and not the caller stopping the work.
+    /// </summary>
+    /// <remarks>
+    /// A cancellation the caller asked for goes up untouched. One nobody asked for is the browser's own time
+    /// running out, which is a failure like any other.
+    /// </remarks>
+    private static bool IsTheBrowserGoing(Exception exception, CancellationToken ct)
+    {
+        return exception is not OperationCanceledException || !ct.IsCancellationRequested;
     }
 
     private async Task<Clearance?> SolvingAsync(Uri url, CancellationToken ct)
@@ -173,6 +196,14 @@ public sealed class BrowserSolver(
         try
         {
             return await ReadingAsync(url, ct);
+        }
+        catch (Exception exception) when (IsTheBrowserGoing(exception, ct))
+        {
+            // No page, and said so: the reader above reports a source that did
+            // not answer, which is what happened.
+            logger.LogWarning("The browser went away while {Host} was being read: {Reason}", url.Host, exception.Message);
+
+            return null;
         }
         finally
         {

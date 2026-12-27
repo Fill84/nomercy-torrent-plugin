@@ -506,6 +506,38 @@ public class BrowserSolverTests
         Assert.Null(solver.WhyUnsolved("predb.me"));
     }
 
+    /// <remarks>
+    /// Seen once on 27 December 2026, with Edge: its control channel closed in the middle of a solve, and the
+    /// solver let that through to whoever had asked. A browser that goes away is a solve that failed, with the
+    /// reason, exactly as a page that will not load is — the next page starts another browser.
+    /// </remarks>
+    [Fact]
+    public async Task ABrowserThatGoesAwayMidSolveIsASolveThatFailedAndNotAThrow()
+    {
+        FakeTabs tabs = new();
+        tabs.Tab("predb.me").Shows(Challenge).GoesAway("The control channel to the browser is closed.");
+        CapturingLogger log = new();
+
+        BrowserSolver solver = new(tabs, log, solveTimeout: TimeSpan.FromSeconds(3), pollInterval: TimeSpan.FromSeconds(1));
+
+        Assert.Null(await solver.SolveAsync(new("https://predb.me/?search=Silo"), CancellationToken.None));
+
+        string? why = solver.WhyUnsolved("predb.me");
+
+        Assert.Contains("went away", why, StringComparison.Ordinal);
+        Assert.Contains("The control channel to the browser is closed.", why, StringComparison.Ordinal);
+        Assert.Contains(log.Entries, entry => entry.Level == LogLevel.Warning && entry.Line.Contains("predb.me", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ABrowserThatGoesAwayWhileAPageIsReadGivesNoPageAndDoesNotThrow()
+    {
+        FakeTabs tabs = new();
+        tabs.Tab("predb.me").Shows("<html><body><p>a page</p></body></html>").GoesAway("The control channel to the browser is closed.");
+
+        Assert.Null(await Solver(tabs).GetPageAsync(new("https://predb.me/?search=Silo"), CancellationToken.None));
+    }
+
     private static BrowserSolver Solver(FakeTabs tabs, TimeProvider? clock = null)
     {
         return new(
