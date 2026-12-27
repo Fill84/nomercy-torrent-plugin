@@ -83,6 +83,39 @@ public class AddressesTests
     }
 
     /// <remarks>
+    /// The same rule for a line that is not an address. A log line names an address inside a sentence, an
+    /// exception's message does too, and a user name and password in front of the host went into the owner's
+    /// log file and the server's log as written.
+    /// </remarks>
+    [Theory]
+    [InlineData(
+        "Asking https://someone:hunter2@x.example/api?q=silo for Silo S03E06.",
+        "Asking https://x.example/api?q=silo for Silo S03E06.")]
+    [InlineData(
+        "The tracker udp://someone@tracker.example:6969/announce did not answer.",
+        "The tracker udp://tracker.example:6969/announce did not answer.")]
+    [InlineData(
+        "https://someone:hunter2@x.example/api?apikey=abc and http://other:pass@y.example/",
+        "https://x.example/api?apikey=*** and http://y.example/")]
+    public void AUserNameAndPasswordInALineOfTextAreLeftOut(string line, string said)
+    {
+        Assert.Equal(said, Addresses.RedactText(line));
+    }
+
+    /// <remarks>
+    /// Only what stands between the scheme and the host goes. An at sign anywhere else is not a password.
+    /// </remarks>
+    [Theory]
+    [InlineData("Read https://x.example/users/@someone/feed and found 40 names.")]
+    [InlineData("https://x.example/search?q=someone@mail.example answered 200.")]
+    [InlineData("The owner is someone@mail.example, said the page.")]
+    [InlineData("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Silo@Home")]
+    public void AnAtSignThatIsNotInFrontOfAHostIsLeftAlone(string line)
+    {
+        Assert.Equal(line, Addresses.RedactText(line));
+    }
+
+    /// <remarks>
     /// Not being able to read an address is not a reason to publish it.
     /// </remarks>
     [Fact]

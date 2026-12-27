@@ -84,20 +84,37 @@ public static class Addresses
         RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// <paramref name="text"/> with the value of every secret-named <c>name=value</c> in it replaced.
+    /// A user name, with or without a password, between a scheme and its host, anywhere in a line of text.
+    /// </summary>
+    /// <remarks>
+    /// Nothing that ends a host's part of an address may stand in it, so an at sign in a path, in a query or
+    /// in a sentence is not taken for one.
+    /// </remarks>
+    private static readonly Regex UserInfo = new(
+        @"(?<scheme>\b[a-z][a-z0-9+.\-]*://)[^/\s@?#""'<>]+@",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// <paramref name="text"/> with the value of every secret-named <c>name=value</c> in it replaced, and
+    /// without the user name and password of any address in it.
     /// </summary>
     /// <remarks>
     /// <see cref="Redact"/>'s rule for a line that is not an address: a log line written about a tracker or
     /// an indexer names the address inside a sentence, and the rule has to hold there as well as in a
-    /// failure. The same names, so a parameter blanked in one place is blanked in the other.
+    /// failure. The same names, so a parameter blanked in one place is blanked in the other, and what stands
+    /// before the <c>@</c> in front of a host is left out here as it is there.
     /// </remarks>
     public static string RedactText(string text)
     {
-        return text.Contains('=', StringComparison.Ordinal)
-            ? Pair.Replace(text, pair => Secret.IsMatch(pair.Groups["name"].Value)
+        string cleaned = text.Contains("://", StringComparison.Ordinal)
+            ? UserInfo.Replace(text, "${scheme}")
+            : text;
+
+        return cleaned.Contains('=', StringComparison.Ordinal)
+            ? Pair.Replace(cleaned, pair => Secret.IsMatch(pair.Groups["name"].Value)
                 ? $"{pair.Groups["name"].Value}={Blanked}"
                 : pair.Value)
-            : text;
+            : cleaned;
     }
 
     /// <summary>
