@@ -113,7 +113,7 @@ The plugin's own browser, whichever of the family was granted (`Solver/OwnChrome
   the cache limit keep a window nobody can see from being slowed down, which matters on a locked server. No
   `--headless`, no `--enable-automation`.
 - **The profile is kept between runs.** A kept profile keeps its cookies and needs no clearing up. Its disk
-  cache is limited to 50 MB since 28 December 2026: the profile measured 161 MB on the owner's server after
+  cache is limited to 50 MB since 27 December 2026: the profile measured 161 MB on the owner's server after
   one run.
 - **Asked where its control channel is** on the port the plugin chose:
   `GET http://127.0.0.1:<port>/json/version` names the WebSocket in `webSocketDebuggerUrl`. It is asked
@@ -123,7 +123,7 @@ The plugin's own browser, whichever of the family was granted (`Solver/OwnChrome
   named port it ran for 60 seconds, filled its profile and wrote none).
 - **Confirmed by what the browser itself says, where it says it.** Between the plugin choosing a free port
   and the browser binding it, another local program could take the port and answer that question. Measured
-  28 December 2026, started the plugin's way: Chrome 159 and Brave 159 write
+  27 December 2026, started the plugin's way: Chrome 159 and Brave 159 write
   `DevTools listening on ws://127.0.0.1:<port>/devtools/browser/<id>` on their error output within a second;
   Edge 159 writes nothing there. So the error output is watched for that line. Once seen, its address is the
   one used, held to the same rule, and an answer from `/json/version` naming another address is refused:
@@ -133,12 +133,17 @@ The plugin's own browser, whichever of the family was granted (`Solver/OwnChrome
   fails everything waiting. `Runtime.enable` is never sent: nothing needs it, and a site sees an automated
   browser by it. One message from the browser may hold 32 MB; beyond that the channel is closed and what
   waits fails saying so. A page's markup is the largest thing asked for, and EZTV's measured 680 KB
-  (28 December 2026).
+  (27 December 2026).
 - **One Chrome, one page per host**, kept for the run. A second host opens a second page.
-- **Closed once it has stood idle for 60 seconds** (since 28 December 2026): no tab in use and none asked
+- **Closed once it has stood idle for 60 seconds** (since 27 December 2026): no tab in use and none asked
   for. Until then it stayed up, its control port open on the loopback address, from the first page until the
   run ended, which could be many minutes after the last page was read. The next page starts it again, and the
   kept profile still has its cookies. Nothing is closed while a tab is in use, however long a solve takes.
+- **A browser that goes away in the middle of a solve is a solve that failed** (27 December 2026). Seen once
+  with Edge: its control channel closed while a challenge was being watched, and the exception went through
+  the solver to whoever had asked. The solve now ends with no clearance and the reason ("The browser went
+  away while … was being cleared"), a page read ends with no page, both are logged, and the next page starts
+  another browser. A cancellation the caller asked for still goes up.
 - **It loads whatever the page it is sent to loads** (adverts, the challenge's own frames), which the
   server's browser did not: that one aborted every request to a host outside the manifest. The plugin only
   ever sends it to the catalogue's addresses.
@@ -322,4 +327,4 @@ A solve that gives no clearance is one of two things, and the journal says which
 and left no cookie, so the host's pages come from the browser; or it was not solved, with the reason — no
 browser, the page did not load and why, the challenge still there after the reload
 (`BrowserSolver.WhyUnsolved`). The run's clearance pass counts the second as not cleared and closes with
-"3 cleared, 1 not cleared, and the browser closed". Until 28 December 2026 it wrote both down as cleared.
+"3 cleared, 1 not cleared, and the browser closed". Until 27 December 2026 it wrote both down as cleared.

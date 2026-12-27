@@ -240,7 +240,7 @@ of the patience above — on which the sweep runs and the peer is asked for what
 
 **A peer that let a request rot is asked for nothing more until it shows it is there.** The beat asks
 the peer it beats for, and that was the very peer that had just let its pieces rot. Measured on
-28 December 2026 with three peers that stayed connected, unchoked and silent: each was asked for four
+27 December 2026 with three peers that stayed connected, unchoked and silent: each was asked for four
 fresh pieces every time its four were given back — twenty-four requests in six seconds on a patience of
 one. A peer that is gone but has not hung up so kept a pipeline of pieces out of everybody else's reach
 for as long as it stayed, and at the end of a download the last pieces went round between such peers.

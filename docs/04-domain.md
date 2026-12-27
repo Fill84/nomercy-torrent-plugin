@@ -254,7 +254,9 @@ nobody picked is not a default to invent. `S5-04` and `S6-01` need it filled.
 never fields on the settings object: that object is serialised whole into the host's configuration
 file in plaintext. They live in `IPluginSecretStore` under `tracker:{id}:passkey` and
 `indexer:{id}:apikey`, and the settings hold an announce URL carrying `{passkey}` where the secret
-goes — which is what lets a page show the address without the secret being in it to show.
+goes — which is what lets a page show the address without the secret being in it to show. An own
+indexer's address carries `{apikey}` the same way, and its key is written into the request as it is sent
+and into nothing else (`docs/05-sources.md` § Fetching, point 10).
 
 ## Storage schema
 

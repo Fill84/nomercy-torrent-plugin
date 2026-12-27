@@ -31,7 +31,7 @@ namespace NoMercy.Plugin.TorrentDownloader.Solver;
 /// Another program could take the port before the browser binds it, and answer for it. Chrome and Brave also
 /// print the address on their error output, which only the process the plugin started can write. Where that
 /// line is seen it is the address used, and a different answer is refused. Edge prints none (measured
-/// 28 December 2026).
+/// 27 December 2026).
 /// </para>
 /// </remarks>
 internal sealed class OwnChrome(

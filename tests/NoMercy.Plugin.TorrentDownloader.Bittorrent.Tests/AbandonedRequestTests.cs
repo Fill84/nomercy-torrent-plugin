@@ -147,7 +147,7 @@ public class AbandonedRequestTests : IDisposable
     /// <remarks>
     /// <para>
     /// <strong>A peer that is gone but has not hung up kept four pieces out of everybody's reach for as long
-    /// as it stayed.</strong> Measured on 28 December 2026 with three peers that stayed connected, unchoked
+    /// as it stayed.</strong> Measured on 27 December 2026 with three peers that stayed connected, unchoked
     /// and silent: each was asked for four fresh pieces the moment its four were given back — twenty-four
     /// requests in six seconds on a patience of one. The beat that gives a rotten piece back asked the very
     /// peer that let it rot, before anybody else.

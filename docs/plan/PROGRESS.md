@@ -79,7 +79,7 @@ had given 28 in November before that day.
   anywhere.
 - **`S18` is finished.** Not yet seen on beast-unit: a grab that came from a source behind a challenge —
   the two episodes it searches for have no release anywhere.
-- **`S18-06`, the two things 0.8.7 went out without, in the code and in no version** (28 December 2026).
+- **`S18-06`, the two things 0.8.7 went out without, in the code and in no version** (27 December 2026).
   The owner's word that night, and the rule from here on: every known issue is fixed before a release is
   made, not after it. (1) A solve that failed is journalled and counted as not cleared, with its reason
   (`BrowserSolver.WhyUnsolved`, `docs/10-known-failures.md` G7). (2) `RarestFirstTests` was not a race in

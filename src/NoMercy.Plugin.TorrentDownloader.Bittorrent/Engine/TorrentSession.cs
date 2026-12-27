@@ -630,7 +630,7 @@ public sealed class TorrentSession(
     /// <remarks>
     /// <para>
     /// A piece that sat unanswered is given back (<see cref="Abandoned"/>), and the beat that gives it back
-    /// asks the peer it is beating for. That was the very peer that let it rot: measured on 28 December 2026,
+    /// asks the peer it is beating for. That was the very peer that let it rot: measured on 27 December 2026,
     /// three peers that stayed connected, unchoked and silent were each asked for four fresh pieces every
     /// time their four came back — twenty-four requests in six seconds on a patience of one. A peer that is
     /// gone but has not hung up so kept a pipeline of pieces out of everybody else's reach for as long as it

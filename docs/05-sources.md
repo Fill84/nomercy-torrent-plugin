@@ -136,7 +136,9 @@ it is waiting on.
 
 **Own indexers.** Name, address with `{query}`, kind (`torznab` or `site`), priority, minimum
 interval, optional API key, enabled. Validated on save: the address must be absolute and contain the
-placeholder. The API key is stored through `IPluginSecretStore` and never rendered.
+placeholder. The API key is stored through `IPluginSecretStore` and never rendered. The owner writes
+`{apikey}` in the address where the key goes, in the query or in the path, and the key is put there as the
+request is sent: see point 10 of **Fetching**.
 
 **Own private trackers.** Host and announce URL with passkey. The passkey is a secret: stored
 through `IPluginSecretStore`, never rendered, never logged, never in an error message, never in the
@@ -315,22 +317,33 @@ another show and are left out, as for any search.
 7. **An unmarked address the browser reads without a challenge is read through the browser.** The solve
    leaves no cookie to replay there, and until 0.8.7 that was reported as "did not clear" (SceneSource on
    the owner's server, 27 December 2026).
-8. **A redirect is followed by the fetch, never by the client** (28 December 2026). The `Cookie` header is
+8. **A redirect is followed by the fetch, never by the client** (27 December 2026). The `Cookie` header is
    set by hand for one host, and a client that follows by itself takes it to whichever host the answer
    names. At most five are followed, for 301, 302, 303, 307 and 308, and never from https to plain http.
    Each hop is a request in its own right: its host must be permitted, it goes through that host's gate,
    and it carries that host's cookie, clearance and user agent and no other. A hop to a host that is not
    permitted fails the source and names both hosts. A posted form (TorrentBay's signed request) is not sent
    on at all.
-9. **An address that carries a key is never opened in a browser** (28 December 2026). The browser keeps a
+9. **An address that carries a key is never opened in a browser** (27 December 2026). The browser keeps a
    profile and the profile keeps its history. An address that the blanking rule below would change is not
    handed to the solver or read through a page: where it answers with a challenge, the source fails and
-   says why. A user name and password in front of the host count as a key. A passkey written into the path
-   cannot be told from any other part of the path, so the rule does not see it: an owner's indexer carries
-   its key in the query (`apikey=`).
+   says why. A user name and password in front of the host count as a key, and so does the place of an own
+   indexer's stored key (point 10), wherever in the address it is. A key the owner typed into the path
+   itself cannot be told from any other part of the path, so the rule does not see that one: a key belongs
+   in the secret store, with `{apikey}` where it goes.
+10. **An own indexer's API key is put into the request and into nothing else** (27 December 2026). Until
+   0.8.8 nothing put it anywhere: `{apikey}` was documented, the key was stored, the Sources page said
+   "set", and the request went out with the placeholder in it, so an own indexer that needs a key never
+   answered. From the catalogue on, the address carries a stand-in that names the indexer
+   (`IndexerKeys.StandInFor`), and the fetch reads the key from the secret store at each request and writes
+   it into that request only. So a failure, the journal, a page and the log are written from an address the
+   key was never in. A redirect that repeats the key is followed, and the address it named is spoken of
+   with the stand-in. A redirect that names another indexer's stand-in is not given that indexer's key. An
+   indexer whose address has a place for a key and none is stored is not asked, and says so.
 
 Every error names the address it failed on, with anything matching
-`api_?key|apikey|passkey|token|secret|rss_?key` blanked out, and without any user name and password.
+`api_?key|apikey|passkey|token|secret|rss_?key` blanked out, and without any user name and password. A line
+of the log follows the same two rules for every address in it, in a sentence or in an exception's message.
 
 ## How a run asks the indexers
 

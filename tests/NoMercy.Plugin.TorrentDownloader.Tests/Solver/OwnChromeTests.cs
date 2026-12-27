@@ -715,7 +715,7 @@ public sealed class OwnChromeTests : IDisposable
         Assert.Empty(chrome.Connected);
     }
 
-    /// <remarks>Edge 159 writes no such line (measured 28 December 2026), so the answer must still serve.</remarks>
+    /// <remarks>Edge 159 writes no such line (measured 27 December 2026), so the answer must still serve.</remarks>
     [Fact]
     public async Task AnAnswerWithNoLineWithinTwoSecondsIsUsed()
     {
