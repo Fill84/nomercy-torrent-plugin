@@ -38,11 +38,12 @@ had given 28 in November before that day.
   solved the taskbar shows a browser button.
 - **Not measured:** Linux and macOS. On Linux the own browser is used only where the server has a
   `DISPLAY`.
-- **Open, each its own slice:** the clearance pass's journal line says "cleared without a cookie" for a
-  host whose solve failed (as it did before this slice); `RarestFirstTests.WhatIsAskedForFirstIsWhatThe
-  FewestPeersHave` fails now and then in a full run on a loaded machine and passes alone (6 of 6);
-  TorrentGalaxy's cookie page does not sit the indexer out for the rest of the run; EZTV has a JSON
-  address by IMDb id that no challenge stands before, and the plugin holds no IMDb id to ask it with.
+- **Left open when 0.8.6 and 0.8.7 were tagged, and closed after them** (`S18-06`, below): the clearance
+  pass's journal line that said "cleared without a cookie" for a host whose solve failed, and
+  `RarestFirstTests`, which failed now and then in a full run. Not faults, and not open: TorrentGalaxy's
+  cookie page does not sit the indexer out for the rest of a run, because `run.md` sits a site out for no
+  answer or a standing challenge and for nothing else; EZTV has a JSON address by IMDb id, an idea and
+  not a repair, since its site is read through the browser again.
 - **0.8.6 is out** (27 December 2026): tag `v0.8.6` on both forges, the build run green, the package on
   Forgejo and GitHub; the NoMercy Marketplace built, scanned and signed it (released the same day), and the
   public index lists it. Before the tag: 0 warnings, 1,732 tests passed, format clean; compat-gate SAFE;
@@ -77,7 +78,25 @@ had given 28 in November before that day.
   PreDB.net 20. The Sources page then showed no refusal on any of the thirteen sources and no instruction
   anywhere.
 - **`S18` is finished.** Not yet seen on beast-unit: a grab that came from a source behind a challenge —
-  the two episodes it searches for have no release anywhere. Open, each its own slice, as listed above.
+  the two episodes it searches for have no release anywhere.
+- **`S18-06`, the two things 0.8.7 went out without, in the code and in no version** (28 December 2026).
+  The owner's word that night, and the rule from here on: every known issue is fixed before a release is
+  made, not after it. (1) A solve that failed is journalled and counted as not cleared, with its reason
+  (`BrowserSolver.WhyUnsolved`, `docs/10-known-failures.md` G7). (2) `RarestFirstTests` was not a race in
+  the client: the test left the peer it played to the garbage collector, which closed its socket; the
+  test now holds both peers to its end and collects on purpose in the middle (H4). No version is set and
+  nothing is tagged: these go out with whatever version is next needed.
+- **Known, and not done** — to be closed or decided with the owner before any next version is tagged.
+  From the tests: `AbandonedRequestTests` plays quiet peers it then lets go of in the same way; with every
+  loopback pair held to the end of the tests it hung once in a full run under load (and passed otherwise),
+  so either its quiet peers ask again for what was given back — nothing in `Turn` passes over a peer that
+  let its requests rot — or the load alone outran its one-second patience. The holding was taken out again
+  for the tests it was not proven for. From the security read of 27 December: a page's `Cookie` header set by hand would follow a redirect to
+  another host; the plugin's browser stays up, with its control port open on the loopback address, until
+  the run ends rather than closing when idle; the control channel has no limit on the size of one message;
+  an owner's own indexer whose address carries a key would have that address in the browser's history if
+  it ever answered with a challenge; a title with a malformed character reference (`&#xD800;`) loses that
+  source's whole answer.
 
 **16 October 2026: `S17` — the plugin finished, on the owner's word that day.** `SPRINTS.md` § S17.
 Media-server #599 and #600 are closed, so `S15-04` is unblocked. `S17-02` is done and
