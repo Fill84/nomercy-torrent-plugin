@@ -248,6 +248,34 @@ public class DataReaderTests
     }
 
     /// <remarks>
+    /// WordPress escapes the <c>&amp;</c> of a reference already in the title it stored, so the site sends
+    /// <c>Timoth&amp;amp;eacute;e</c> as <c>Timoth&amp;eacute;e</c> in one place and encoded once more in
+    /// another. This is a title as it was captured on 27 December 2026.
+    /// </remarks>
+    [Fact]
+    public void ATitleStillCarryingAReferenceAfterDecodingIsDecodedOnceMore()
+    {
+        Assert.Contains(
+            Posts("scenesource-posts-search-ampersand.json"),
+            row => row.Title == "Saturday Night Live S52E09 Timoth\u00e9e Chalamet Charli XCX December 19 2026 1080p HULU WEB-DL DDP5 1 H 264-None");
+    }
+
+    /// <remarks>
+    /// The second pass means a title that was written to show a reference shows its character instead:
+    /// <c>&amp;amp;amp;</c> ends as <c>&amp;</c>. Accepted for titles, because a release name carries no
+    /// reference by intent. There is no third pass.
+    /// </remarks>
+    [Theory]
+    [InlineData("Law &amp; Order &#45; SVU", "Law & Order - SVU")]
+    [InlineData("Law &amp;amp; Order", "Law & Order")]
+    [InlineData("Law &amp;amp;amp; Order", "Law &amp; Order")]
+    [InlineData("Timoth&amp;eacute;e", "Timoth\u00e9e")]
+    public void ATitleIsDecodedTwiceAtMost(string written, string read)
+    {
+        Assert.Equal(read, Html.Text(written));
+    }
+
+    /// <remarks>
     /// A reference that names no character is left as it was written: half a surrogate pair, a number too
     /// long to be one, letters where a number goes. These are synthetic by nature, as no site is known to
     /// send one; every other reader test reads a real capture.
