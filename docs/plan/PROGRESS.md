@@ -113,13 +113,23 @@ had given 28 in November before that day.
     seconds, a second browser for the next page), Brave 159 and Edge 159 (TorrentBay, 1337x, EZTV, PreDB's
     feed): nothing wrong in any. The eleven plain addresses of the catalogue through the plugin's own fetch
     and readers: all answered, none redirects. 1,837 tests, format clean, the client's tests thirty times.
-- **`S18-08`, 0.8.8 is out on both forges and not yet on the Marketplace** (27 December 2026). Tag
-  `v0.8.8` on Forgejo and GitHub, build run 1380 green, the release with
-  `NoMercy.Plugin.TorrentDownloader-0.8.8.zip` on both, the index commit pulled. **Still to do, and it needs
-  the owner's signed-in browser:** the publisher upload on the Marketplace (version 0.8.8, channel Stable,
-  the source archive of the tag), then Update on the server's catalogue page, then a run on beast-unit read
-  from its own record. beast-unit runs 0.8.7 until then. The link to the owner's browser dropped before the
-  upload, and on the owner's word that night no browser window is opened on his PC to get it back.
+- **`S18-08`, 0.8.8 released and seen on beast-unit, done** (27 December 2026). Tag `v0.8.8` on Forgejo and
+  GitHub, build run 1380 green, the release with `NoMercy.Plugin.TorrentDownloader-0.8.8.zip` on both. The
+  owner uploaded it to the Marketplace and installed it through the catalogue page, with nothing to approve
+  again. The first run under it, 04:59 to 05:03 UTC: all eleven sources asked and none refused (PreDB.net
+  20, SceneSource 40 in 1.1 seconds with no browser, srrDB 100, PreDB 40 after its challenge, TorrentGalaxy
+  50; TorrentBay, 1337x, EZTV, TorrentDownloads, LimeTorrents and The Pirate Bay read with nought rows for
+  the two episodes searched, which have no release anywhere), "looked at 2 episodes and grabbed 0", and no
+  browser left running after it. Seen in the log of the hours before, under 0.8.7: grabs that came from
+  TorrentBay, a source behind a challenge. **`S18` is finished.**
+- **Seen on beast-unit and not part of `S18`:** six replacements wait in the intake folder and say so on
+  every run ("the library holds no file of S29E03 in a folder of its own inside South.Park.(1997)"): the
+  old encode is not where the replacement looks for it, so nothing is recycled and nothing is encoded over
+  it. South Park S29E02 and S29E03, Silo S03E10, The Rings of Power S02E04, S02E05 and S02E07.
+- **The link to the owner's browser** (Browser MCP) answers on the first of ports 9010, 9011, 9012 that a
+  relay listens on. A second VS Code window on a remote host forwards its own relay to 9010, and the
+  browser then leaves this window's relay on 9011. On the owner's word no browser window is opened on his
+  PC to get a link back.
 - **Decided, and not faults.** A key typed into the path of an address itself cannot be told from the rest
   of the path: a key belongs in the secret store with `{apikey}`. Inside the browser a page follows its
   own redirects. A redirect on the same host waits for that host's gate. A source that redirects to a host
