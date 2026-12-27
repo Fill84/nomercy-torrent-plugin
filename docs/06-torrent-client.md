@@ -238,16 +238,28 @@ Every request this client makes is made in answer to a message, so nothing is gi
 is asked for what came back, while no message arrives. Each connection therefore has a beat — a quarter
 of the patience above — on which the sweep runs and the peer is asked for what it can be asked for.
 
-**A peer that let a request rot is asked for nothing more until it shows it is there.** The beat asks
-the peer it beats for, and that was the very peer that had just let its pieces rot. Measured on
+**A peer that let a request rot is asked for one piece at a time until it shows it is there.** The
+beat asks the peer it beats for, and that was the very peer that had just let its pieces rot. Measured on
 27 December 2026 with three peers that stayed connected, unchoked and silent: each was asked for four
 fresh pieces every time its four were given back — twenty-four requests in six seconds on a patience of
 one. A peer that is gone but has not hung up so kept a pipeline of pieces out of everybody else's reach
 for as long as it stayed, and at the end of a download the last pieces went round between such peers.
-Now such a peer is marked quiet when a piece asked of it is given back, and is asked again once it
-sends a block, late or not, or unchokes again. It is not hung up on: a block may be on its way, and
-what it has still counts for which pieces are rare. A peer that is only slow loses the mark with its
-next block.
+Now such a peer is marked quiet when a piece asked of it is given back. A quiet peer is asked for one
+piece, and for that one only once a patience has gone by since it went quiet or was last asked: one
+request in a patience where there were four at every beat. It gets its pipeline back once it sends a
+block, late or not, or unchokes again. It is not hung up on: a block may be on its way, and what it has
+still counts for which pieces are rare. A peer that is only slow loses the mark with its next block.
+
+**One piece, and not none.** The first form of the rule asked a quiet peer for nothing until it sent a
+block, and a peer that is asked for nothing has no block to send. A peer that had only lost what it was
+asked — a full request queue, a choke — was left out for good, and with one seed the download stood still
+with a peer connected (found by a read on 27 December 2026, before any version carried it;
+`AbandonedRequestTests.ADownloadFromOnePeerThatLostItsFirstRequestsStillFinishes`).
+
+**A choke gives the peer's pieces back there and then.** A peer that chokes drops what it was asked.
+Its pieces stayed claimed until they rotted, so a peer that unchoked again inside the patience found its
+pipeline full and was asked nothing, and the claims it could no longer answer were then counted against
+it. Now the choke frees them, what was assembled of them goes with them, and the unchoke asks afresh.
 
 ## Uploading
 

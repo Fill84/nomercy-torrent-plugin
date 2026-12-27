@@ -157,9 +157,14 @@ public class AbandonedRequestTests : IDisposable
     /// last message, so a garbage collection closed their sockets and they left; held to the end, as a real
     /// quiet peer holds on, it hung once in thirty runs.
     /// </para>
+    /// <para>
+    /// Such a peer is not left out for good either: it is asked for one piece, a patience after it went
+    /// quiet, and for one more each time that one rots too. One request where there were four, and a way
+    /// back for a peer that only lost what it was asked.
+    /// </para>
     /// </remarks>
     [Fact]
-    public async Task APeerThatLetItsRequestsRotIsNotAskedForMore()
+    public async Task APeerThatLetItsRequestsRotIsAskedForOnePieceAtATime()
     {
         byte[] content = RandomNumberGenerator.GetBytes(PieceLength * Pieces);
         TorrentMetadata torrent = Torrent(content);
@@ -180,12 +185,13 @@ public class AbandonedRequestTests : IDisposable
             await UntilAsync(() => peer.Count >= TorrentSession.Pipeline, stopping.Token);
         }
 
-        // Three times over: on the old rule each would have been asked for a pipeline three times more.
-        await Task.Delay(Patience * 3.5, stopping.Token);
-
         foreach (QuietPeer peer in quiet)
         {
-            Assert.Equal(TorrentSession.Pipeline, peer.Count);
+            // Asked again, so not left out for good — and for one piece, where the old rule asked for four
+            // at once. The next one cannot come for two patiences, so one more is all a slow machine adds.
+            await UntilAsync(() => peer.Count > TorrentSession.Pipeline, stopping.Token);
+
+            Assert.InRange(peer.Count, TorrentSession.Pipeline + 1, TorrentSession.Pipeline + 2);
         }
 
         GC.KeepAlive(quiet);
@@ -195,10 +201,10 @@ public class AbandonedRequestTests : IDisposable
 
     /// <remarks>
     /// Quiet is not gone. A peer that sends a block after all — late, for a piece long given back — is one
-    /// that is uploading, and is asked again.
+    /// that is uploading, and is asked for a whole pipeline again.
     /// </remarks>
     [Fact]
-    public async Task AQuietPeerThatSendsABlockIsAskedAgain()
+    public async Task AQuietPeerThatSendsABlockIsAskedForAPipelineAgain()
     {
         byte[] content = RandomNumberGenerator.GetBytes(PieceLength * Pieces);
         TorrentMetadata torrent = Torrent(content);
@@ -210,17 +216,19 @@ public class AbandonedRequestTests : IDisposable
         QuietPeer peer = await QuietAsync(leecher, torrent, 0, talking, stopping.Token);
 
         await UntilAsync(() => peer.Count >= TorrentSession.Pipeline, stopping.Token);
-        await Task.Delay(Patience * 2.5, stopping.Token);
+        await Task.Delay(Patience * 1.5, stopping.Token);
 
-        Assert.Equal(TorrentSession.Pipeline, peer.Count);
-
+        int before = peer.Count;
         (int piece, int offset, int length) = peer.First;
 
         await peer.Connection.SendAsync(
             PeerMessage.Block(piece, offset, content.AsSpan((piece * PieceLength) + offset, length)),
             stopping.Token);
 
-        await UntilAsync(() => peer.Count > TorrentSession.Pipeline, stopping.Token);
+        // Three more at the least, and soon: a peer still quiet is asked for one in two patiences.
+        Assert.True(
+            await WithinAsync(() => peer.Count >= before + (TorrentSession.Pipeline - 1), Patience * 1.5, stopping.Token),
+            $"it was asked for {peer.Count - before} more after its block, not for a pipeline");
 
         GC.KeepAlive(peer);
         await stopping.CancelAsync();
@@ -232,7 +240,7 @@ public class AbandonedRequestTests : IDisposable
     /// that is a new start, whatever it let rot before.
     /// </remarks>
     [Fact]
-    public async Task AQuietPeerThatChokesAndUnchokesIsAskedAgain()
+    public async Task AQuietPeerThatChokesAndUnchokesIsAskedForAPipelineAgain()
     {
         byte[] content = RandomNumberGenerator.GetBytes(PieceLength * Pieces);
         TorrentMetadata torrent = Torrent(content);
@@ -244,14 +252,135 @@ public class AbandonedRequestTests : IDisposable
         QuietPeer peer = await QuietAsync(leecher, torrent, 0, talking, stopping.Token);
 
         await UntilAsync(() => peer.Count >= TorrentSession.Pipeline, stopping.Token);
-        await Task.Delay(Patience * 2.5, stopping.Token);
+        await Task.Delay(Patience * 1.5, stopping.Token);
 
-        Assert.Equal(TorrentSession.Pipeline, peer.Count);
+        int before = peer.Count;
 
         await peer.Connection.SendAsync(PeerMessage.Of(PeerMessageId.Choke), stopping.Token);
         await peer.Connection.SendAsync(PeerMessage.Of(PeerMessageId.Unchoke), stopping.Token);
 
-        await UntilAsync(() => peer.Count > TorrentSession.Pipeline, stopping.Token);
+        Assert.True(
+            await WithinAsync(() => peer.Count >= before + (TorrentSession.Pipeline - 1), Patience * 1.5, stopping.Token),
+            $"it was asked for {peer.Count - before} more after it unchoked, not for a pipeline");
+
+        GC.KeepAlive(peer);
+        await stopping.CancelAsync();
+        await Task.WhenAll(talking).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    /// <remarks>
+    /// <para>
+    /// <strong>An ordinary choke and unchoke could leave a peer out for good</strong> (found by a read of
+    /// the first form of the quiet rule, 27 December 2026, before any version carried it). A peer that
+    /// chokes drops what it was asked, but its pieces stayed claimed: the unchoke found the pipeline full
+    /// and asked nothing, and when the claims ran out the peer was marked quiet with nothing asked of it
+    /// that it could answer.
+    /// </para>
+    /// <para>
+    /// A choke now gives the peer's pieces back there and then, so the unchoke asks afresh without waiting
+    /// for anything to rot.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task APeerThatChokesAndUnchokesBeforeAnythingRotsIsAskedAfreshAtOnce()
+    {
+        byte[] content = RandomNumberGenerator.GetBytes(PieceLength * Pieces);
+        TorrentMetadata torrent = Torrent(content);
+
+        using CancellationTokenSource stopping = new(Hang.Limit);
+        using TorrentSession leecher = Fresh(torrent);
+
+        List<Task> talking = [];
+        QuietPeer peer = await QuietAsync(leecher, torrent, 0, talking, stopping.Token);
+
+        await UntilAsync(() => peer.Count >= TorrentSession.Pipeline, stopping.Token);
+
+        await peer.Connection.SendAsync(PeerMessage.Of(PeerMessageId.Choke), stopping.Token);
+        await peer.Connection.SendAsync(PeerMessage.Of(PeerMessageId.Unchoke), stopping.Token);
+
+        // Well inside the patience: nothing has had the time to rot, so this is the unchoke and nothing else.
+        Assert.True(
+            await WithinAsync(() => peer.Count >= TorrentSession.Pipeline * 2, Patience * 0.6, stopping.Token),
+            $"it was asked for {peer.Count - TorrentSession.Pipeline} more after it unchoked, not for a pipeline");
+
+        GC.KeepAlive(peer);
+        await stopping.CancelAsync();
+        await Task.WhenAll(talking).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    /// <remarks>
+    /// The same fault from the other side: the only peer there is chokes for longer than the patience. No
+    /// other peer's turn sweeps while it does, so the unchoke itself found its old claims rotten and marked
+    /// the peer quiet in the very turn that should have asked it.
+    /// </remarks>
+    [Fact]
+    public async Task TheOnlyPeerIsAskedAgainAfterAChokeLongerThanThePatience()
+    {
+        byte[] content = RandomNumberGenerator.GetBytes(PieceLength * Pieces);
+        TorrentMetadata torrent = Torrent(content);
+
+        using CancellationTokenSource stopping = new(Hang.Limit);
+        using TorrentSession leecher = Fresh(torrent);
+
+        List<Task> talking = [];
+        QuietPeer peer = await QuietAsync(leecher, torrent, 0, talking, stopping.Token);
+
+        await UntilAsync(() => peer.Count >= TorrentSession.Pipeline, stopping.Token);
+
+        await peer.Connection.SendAsync(PeerMessage.Of(PeerMessageId.Choke), stopping.Token);
+        await Task.Delay(Patience * 2.5, stopping.Token);
+
+        Assert.Equal(TorrentSession.Pipeline, peer.Count);
+
+        await peer.Connection.SendAsync(PeerMessage.Of(PeerMessageId.Unchoke), stopping.Token);
+
+        Assert.True(
+            await WithinAsync(() => peer.Count >= TorrentSession.Pipeline * 2, Patience * 0.6, stopping.Token),
+            $"it was asked for {peer.Count - TorrentSession.Pipeline} more after it unchoked, not for a pipeline");
+
+        GC.KeepAlive(peer);
+        await stopping.CancelAsync();
+        await Task.WhenAll(talking).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    /// <remarks>
+    /// What all of the above is for: the download. One seed and nobody else; it loses the first four things
+    /// it is asked, as a client does whose request queue was full, and answers everything after. On the
+    /// first form of the quiet rule it was never asked again and the download stood still for good, with a
+    /// peer connected and nothing to say why.
+    /// </remarks>
+    [Fact]
+    public async Task ADownloadFromOnePeerThatLostItsFirstRequestsStillFinishes()
+    {
+        byte[] content = RandomNumberGenerator.GetBytes(PieceLength * Pieces);
+        TorrentMetadata torrent = Torrent(content);
+
+        using CancellationTokenSource stopping = new(Hang.Limit);
+        using TorrentSession leecher = Fresh(torrent);
+
+        List<Task> talking = [];
+        QuietPeer peer = await QuietAsync(
+            leecher,
+            torrent,
+            0,
+            talking,
+            stopping.Token,
+            answer: async (seed, request, number) =>
+            {
+                if (number > TorrentSession.Pipeline)
+                {
+                    await seed.Connection.SendAsync(
+                        PeerMessage.Block(
+                            request.Piece,
+                            request.Offset,
+                            content.AsSpan((request.Piece * PieceLength) + request.Offset, request.Length)),
+                        stopping.Token);
+                }
+            });
+
+        await Task.WhenAny(Finished(leecher, stopping.Token), Task.Delay(Patience * 20, stopping.Token));
+
+        Assert.True(leecher.Complete, $"it stopped at {leecher.Progress().Verified} of {Pieces} pieces");
 
         GC.KeepAlive(peer);
         await stopping.CancelAsync();
@@ -304,7 +433,8 @@ public class AbandonedRequestTests : IDisposable
         TorrentMetadata torrent,
         int number,
         List<Task> talking,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<QuietPeer, (int Piece, int Offset, int Length), int, Task>? answer = null)
     {
         (Stream quietEnd, Stream ours) = await LoopbackAsync(ct);
 
@@ -328,7 +458,14 @@ public class AbandonedRequestTests : IDisposable
                     {
                         if (message.Id == PeerMessageId.Request)
                         {
-                            peer.Asked(message.AsRequest());
+                            (int Piece, int Offset, int Length) request = message.AsRequest();
+
+                            peer.Asked(request);
+
+                            if (answer is not null)
+                            {
+                                await answer(peer, request, peer.Count);
+                            }
                         }
                     }
                 }
@@ -348,6 +485,24 @@ public class AbandonedRequestTests : IDisposable
         {
             await Task.Delay(10, ct);
         }
+    }
+
+    /// <summary>Whether <paramref name="ready"/> came true inside <paramref name="limit"/>.</summary>
+    private static async Task<bool> WithinAsync(Func<bool> ready, TimeSpan limit, CancellationToken ct)
+    {
+        long started = Environment.TickCount64;
+
+        while (!ready())
+        {
+            if (Environment.TickCount64 - started > limit.TotalMilliseconds)
+            {
+                return false;
+            }
+
+            await Task.Delay(10, ct);
+        }
+
+        return true;
     }
 
     public void Dispose()

@@ -592,6 +592,14 @@ public sealed class TorrentSession(
             {
                 _quiet.Remove(peer);
             }
+
+            // A peer that chokes drops what it was asked, so its pieces are free from this moment and not
+            // from when they would have rotted. Kept, they filled its pipeline when it unchoked again, it was
+            // asked nothing, and what it could no longer answer then counted against it.
+            if (message.Id == PeerMessageId.Choke)
+            {
+                GiveBack(peer);
+            }
         }
 
         switch (message.Id)
@@ -625,7 +633,7 @@ public sealed class TorrentSession(
     private readonly Dictionary<PeerConnection, Bitfield> _counted = [];
 
     /// <summary>
-    /// The peers that let a request rot, until they show themselves again. Under <c>_lock</c>.
+    /// The peers that let a request rot, and when each last did or was last asked. Under <c>_lock</c>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -637,12 +645,37 @@ public sealed class TorrentSession(
     /// stayed, and at the end of a download the last pieces went round between such peers.
     /// </para>
     /// <para>
-    /// So such a peer is asked for nothing more until it does something only a peer that is there does: it
-    /// sends a block, late or not, or it unchokes again. It is not hung up on. It may have a block on its
-    /// way, and what it has still counts for which pieces are rare.
+    /// So such a peer is asked for one piece at a time and not for four, and for that one only once a
+    /// patience has gone by since it went quiet or was last asked. It gets its pipeline back when it does
+    /// something only a peer that is there does: it sends a block, late or not, or it unchokes again. It is
+    /// not hung up on. It may have a block on its way, and what it has still counts for which pieces are
+    /// rare.
+    /// </para>
+    /// <para>
+    /// One piece, and not none. The first form of this rule asked a quiet peer for nothing until it sent a
+    /// block — and a peer that is asked for nothing has no block to send. A peer that had only lost what it
+    /// was asked (a full request queue, a choke) was left out for good, and with one seed the download stood
+    /// still with a peer connected. Found by a read on 27 December 2026, before any version carried it.
     /// </para>
     /// </remarks>
-    private readonly HashSet<PeerConnection> _quiet = [];
+    private readonly Dictionary<PeerConnection, DateTimeOffset> _quiet = [];
+
+    /// <summary>
+    /// Gives back every piece claimed for <paramref name="peer"/>, with what was assembled of it. Under
+    /// <c>_lock</c>.
+    /// </summary>
+    /// <remarks>
+    /// The peer is not marked quiet by this: nothing was left unanswered, it said it would not answer.
+    /// </remarks>
+    private void GiveBack(PeerConnection peer)
+    {
+        foreach (int piece in _claimedFor.Where(one => one.Value == peer).Select(one => one.Key).ToArray())
+        {
+            _building.Remove(piece);
+            _claimedFor.Remove(piece);
+            _asked.Remove(piece);
+        }
+    }
 
     /// <summary>
     /// Answers a peer's <c>ut_metadata</c> request with a piece of the info dictionary, or refuses it.
@@ -763,9 +796,18 @@ public sealed class TorrentSession(
                 }
             }
 
-            // The sweep above has run, so what a quiet peer let rot is back for the others. It is asked for
-            // nothing more itself until it shows it is there (_quiet).
-            while (!_quiet.Contains(peer) && held + asking.Count < Pipeline)
+            // The sweep above has run, so what a quiet peer let rot is back for the others. Such a peer is
+            // asked for one piece at a time, and for that one only a patience after it went quiet or was
+            // last asked (_quiet).
+            int room = Pipeline;
+            bool quiet = _quiet.TryGetValue(peer, out DateTimeOffset since);
+
+            if (quiet)
+            {
+                room = Now() - since >= (patience ?? DefaultPatience) ? 1 : 0;
+            }
+
+            while (held + asking.Count < room)
             {
                 int? next = _picker.Next(verified, peer.Has, _building.Keys.ToHashSet(), _random);
 
@@ -787,6 +829,13 @@ public sealed class TorrentSession(
                 _building[piece] = new(piece, torrent.LengthOfPiece(piece), torrent.Pieces[piece], disk);
                 _claimedFor[piece] = peer;
                 _asked[piece] = Now();
+            }
+
+            if (quiet && asking.Count > 0)
+            {
+                // Counted from this ask, claimed or not: in the endgame a piece is asked for without being
+                // claimed, and a quiet peer would otherwise be asked for one on every beat.
+                _quiet[peer] = Now();
             }
 
             // Once: the endgame is the moment the picker starts asking several
@@ -916,11 +965,11 @@ public sealed class TorrentSession(
                     + $"{(_claimedFor.TryGetValue(piece, out PeerConnection? quiet) ? quiet.Introduction.Client : "a peer")}, so it is offered to somebody else.");
             }
 
-            // Whoever it was asked of said nothing in all that time, and is asked for nothing more until it
-            // does (_quiet).
+            // Whoever it was asked of said nothing in all that time, and is asked for one piece at a time
+            // from here until it does (_quiet).
             if (_claimedFor.TryGetValue(piece, out PeerConnection? rotted))
             {
-                _quiet.Add(rotted);
+                _quiet[rotted] = now;
             }
 
             _building.Remove(piece);
