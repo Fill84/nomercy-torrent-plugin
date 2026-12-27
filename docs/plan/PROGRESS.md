@@ -62,12 +62,16 @@ had given 28 in November before that day.
   request and showed the browser the page, so the solve left no cookie. Two causes, both the plugin's: the
   user agent was still Chrome 131 (the sites challenge 147 and older), and an unmarked address that clears
   without a cookie was not read through the browser.
-- **Current:** `S18-04`, built on the branch `fix/the-agent-follows-the-date` and **not released — it
-  waits on the owner's word** (his word that night: no more versions for nothing). It holds: the user agent
-  follows the date; such an address is read through the browser; the Sources page says a skipped source in
-  a few words and the instruction once (his question: "waarom deze tekst? kan dit anders worden getoond?").
-  0 warnings, 1,743 tests passed, format clean. Notes drafted as `docs/releases/0.8.7.md` on that branch;
-  no version is set.
+- **`S18-04`, 0.8.7** (27 December 2026, on the owner's word: release it if it is sure to work and
+  changes something). It holds: the user agent follows the date; an unmarked address the browser reads
+  without a challenge is read through the browser; the Sources page says a skipped source in a few words
+  and the instruction once (his question: "waarom deze tekst? kan dit anders worden getoond?"). Measured
+  before the tag with this version's own catalogue, fetch and readers and no browser: on the old user agent
+  PreDB's feed and SceneSource's feed and search were challenged; on this version they gave 40, 40 and 1
+  names and no unmarked address failed; from beast-unit the same addresses answer the new user agent.
+  0 warnings, 1,743 tests passed, format clean.
+- **Current:** `S18-05`, 0.8.7 seen on beast-unit: SceneSource's row with names and no refusal, and the
+  Sources page as it now reads.
 
 **16 October 2026: `S17` — the plugin finished, on the owner's word that day.** `SPRINTS.md` § S17.
 Media-server #599 and #600 are closed, so `S15-04` is unblocked. `S17-02` is done and
