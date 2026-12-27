@@ -236,18 +236,50 @@ public class DataReaderTests
     }
 
     /// <remarks>
-    /// No post captured on 27 December 2026 carries an entity in its title, so this is the captured post with
-    /// one dash written the way WordPress writes it everywhere else in the same answer.
+    /// A post as the site sent it on 27 December 2026, its dash written <c>&amp;#8211;</c> and its ampersand
+    /// <c>&amp;amp;</c>.
     /// </remarks>
     [Fact]
     public void AnEntityInAPostsTitleIsDecoded()
     {
-        string body = Fixture("scenesource-posts-search-silo-s02e01.json")
-            .Replace("Atmos H264-FLUX\"}", "Atmos H264&#45;FLUX &#038; more \"}", StringComparison.Ordinal);
+        Assert.Contains(
+            Posts("scenesource-posts-search-ampersand.json"),
+            row => row.Title == "Batchwork Software December 2026 \u2013 CHM, HXS, Word, Excel, PowerPoint, HTML & PDF Converters Incl Keymaker-CORE");
+    }
 
-        SourceRow row = Assert.Single(PostsReader().Read(body, PostsAddress));
+    /// <remarks>
+    /// A reference that names no character is left as it was written: half a surrogate pair, a number too
+    /// long to be one, letters where a number goes. These are synthetic by nature, as no site is known to
+    /// send one; every other reader test reads a real capture.
+    /// </remarks>
+    [Theory]
+    [InlineData("&#xD800;")]
+    [InlineData("&#99999999999999999999;")]
+    [InlineData("&#abc;")]
+    public void AReferenceThatNamesNoCharacterIsLeftAsItWasWritten(string reference)
+    {
+        Assert.Equal($"A-B {reference} C&D", Html.Decode($"A&#45;B {reference} C&amp;D"));
+    }
 
-        Assert.Equal("Silo S02E01 The Engineer 1080p ATVP WEB-DL DDP5 1 Atmos H264-FLUX & more", row.Title);
+    /// <remarks>
+    /// One such title used to lose every row its source answered. The listing is a real one; the reference
+    /// written into one title of it is synthetic by nature.
+    /// </remarks>
+    [Theory]
+    [InlineData("&#xD800;")]
+    [InlineData("&#99999999999999999999;")]
+    [InlineData("&#abc;")]
+    public void OneTitleWithABadReferenceDoesNotCostAListingItsOtherRows(string reference)
+    {
+        const string first = "Rose of Nevada 2025 UHD BluRay 2160p DTS-HD MA 51 HEVC REMUX-BLoz";
+
+        string body = Fixture("scenesource-posts-newest.json")
+            .Replace($"\"{first}\"", $"\"{first} {reference}\"", StringComparison.Ordinal);
+
+        IReadOnlyList<SourceRow> rows = PostsReader().Read(body, PostsAddress);
+
+        Assert.Equal(40, rows.Count);
+        Assert.Equal($"{first} {reference}", rows[0].Title);
     }
 
     /// <remarks>
