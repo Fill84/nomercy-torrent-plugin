@@ -102,13 +102,17 @@ public static class Addresses
 
     /// <summary>
     /// <paramref name="address"/> with the value of every secret-named query
-    /// parameter replaced.
+    /// parameter replaced, and without a user name and password.
     /// </summary>
     /// <remarks>
     /// The name is kept and only the value goes, because "which parameter did
     /// it have" is worth knowing and "what was in it" is exactly what must not
     /// be. An address that will not parse is blanked whole rather than passed
     /// through: not being able to read it is not a reason to publish it.
+    /// <para>
+    /// What stands before the <c>@</c> in front of the host, a user name with or without a password, is left
+    /// out altogether, the <c>@</c> with it. The host and everything after it stay.
+    /// </para>
     /// </remarks>
     public static string Redact(Uri? address)
     {
@@ -117,7 +121,9 @@ public static class Addresses
             return "(no address)";
         }
 
-        string text = address.ToString();
+        string text = address.IsAbsoluteUri && address.UserInfo.Length > 0
+            ? address.GetComponents(UriComponents.HttpRequestUrl | UriComponents.Fragment, UriFormat.SafeUnescaped)
+            : address.ToString();
         int question = text.IndexOf('?', StringComparison.Ordinal);
 
         if (question < 0)
