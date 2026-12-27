@@ -503,6 +503,47 @@ public class ChallengeAwareFetchTests
         Assert.False(Assert.Single(http.Attempts).Headers.Contains("Cookie"));
     }
 
+    /// <remarks>
+    /// <strong>C9.</strong> The agent was a constant, Chrome 131, for two years. Measured 27 December 2026 with
+    /// this very client: SceneSource's JSON address and PreDB's feed answer Chrome 147 and older with a
+    /// challenge and Chrome 153 and newer plainly. So a request with no clearance names the Chrome of its day.
+    /// </remarks>
+    [Fact]
+    public async Task ARequestWithNoClearanceCallsItselfAChromeOfItsDay()
+    {
+        FakeHttp http = new();
+        http.Answers(HttpStatusCode.OK, "<rss></rss>");
+
+        FakeTimeProvider clock = new(new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero));
+
+        await Fetch(http, time: clock).GetAsync(new("https://predb.me/?rss=1"), gated: false, CancellationToken.None);
+
+        // The header is handed back a word at a time.
+        string agent = string.Join(" ", Assert.Single(http.Attempts).Headers.GetValues("User-Agent"));
+
+        Assert.Equal(BrowserAgent.For(clock.GetUtcNow()), agent);
+        Assert.Contains("Chrome/158.", agent, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// The agent a clearance was issued to still goes with it, alone: a second agent beside it is a request the
+    /// site has never seen.
+    /// </remarks>
+    [Fact]
+    public async Task ARequestWithAClearanceCallsItselfOnlyWhatTheClearanceWasIssuedTo()
+    {
+        FakeHttp http = new();
+        http.Answers(HttpStatusCode.OK, "<html></html>");
+
+        ClearanceStore clearances = new();
+        clearances.Keep("www.1337x.to", new("the clearance", "the agent it was issued to"));
+
+        await Fetch(http, clearances: clearances, time: new FakeTimeProvider(new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero)))
+            .GetAsync(new("https://www.1337x.to/sort-category-search/Silo/TV/time/desc/1/"), gated: true, CancellationToken.None);
+
+        Assert.Equal("the agent it was issued to", string.Join(" ", Assert.Single(http.Attempts).Headers.GetValues("User-Agent")));
+    }
+
     private static readonly SourceDefinition[] CookieSources =
     [
         new("TorrentGalaxy", "site", "https://torrentgalaxy.one/get-posts/keywords:{query}/") { Cookie = "tgok=1" },
@@ -514,7 +555,8 @@ public class ChallengeAwareFetchTests
         IPageSource? pages = null,
         ClearanceStore? clearances = null,
         HostGate? gate = null,
-        string? browserOff = null)
+        string? browserOff = null,
+        TimeProvider? time = null)
     {
         FakeGrants grants = new();
 
@@ -530,7 +572,8 @@ public class ChallengeAwareFetchTests
             clearances ?? new ClearanceStore(),
             solver,
             pages,
-            browserOff);
+            browserOff,
+            time);
     }
 
     /// <summary>

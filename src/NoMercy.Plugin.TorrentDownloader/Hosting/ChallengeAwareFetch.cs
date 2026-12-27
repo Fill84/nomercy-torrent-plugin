@@ -22,7 +22,8 @@ public sealed class ChallengeAwareFetch(
     ClearanceStore clearances,
     IChallengeSolver? solver = null,
     IPageSource? pages = null,
-    string? browserOff = null) : IFetch, ISessionPost
+    string? browserOff = null,
+    TimeProvider? time = null) : IFetch, ISessionPost
 {
     /// <summary>
     /// A form posted the way a page is read: granted, through the host's gate, with the clearance.
@@ -385,7 +386,7 @@ public sealed class ChallengeAwareFetch(
         }
     }
 
-    /// <summary>What every request to this host carries: its cookies, and the agent a clearance was issued to.</summary>
+    /// <summary>What every request to this host carries: its cookies, and what the request calls itself.</summary>
     private void Dress(HttpRequestMessage request, string host)
     {
         if (clearances.CookieHeader(host) is string cookie)
@@ -393,12 +394,15 @@ public sealed class ChallengeAwareFetch(
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
         }
 
-        // The user agent it was issued to. Sending the cookie under any other is
-        // a refusal that reads like the site changing its mind.
-        if (clearances.For(host) is Clearance clearance)
-        {
-            request.Headers.TryAddWithoutValidation("User-Agent", clearance.UserAgent);
-        }
+        // A clearance goes under the user agent it was issued to, and no other: sending the cookie under
+        // another is a refusal that reads like the site changing its mind. Every other request names a
+        // Chrome of about today's version (BrowserAgent).
+        string agent = clearances.For(host) is { UserAgent: { Length: > 0 } issuedTo }
+            ? issuedTo
+            : BrowserAgent.For((time ?? TimeProvider.System).GetUtcNow());
+
+        request.Headers.Remove("User-Agent");
+        request.Headers.TryAddWithoutValidation("User-Agent", agent);
     }
 
     private static bool IsRateLimited(HttpStatusCode status)

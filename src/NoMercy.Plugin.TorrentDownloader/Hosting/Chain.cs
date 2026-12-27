@@ -43,17 +43,6 @@ public sealed class Chain : IAsyncDisposable
     private readonly ISourceLedger? _ledger;
     private readonly ITorrentEngine? _engine;
 
-    /// <summary>
-    /// What a request calls itself.
-    /// </summary>
-    /// <remarks>
-    /// A real browser's, because half these sites answer a client that names
-    /// itself as a robot with a challenge — and the plugin then spends a
-    /// browser solving a challenge it caused.
-    /// </remarks>
-    private const string UserAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
     public Chain(
         IPluginContext context,
         IActivityJournal journal,
@@ -79,8 +68,9 @@ public sealed class Chain : IAsyncDisposable
         // A handler a test hands over is the test's, and is shared with the
         // trackers' client: disposing it with this client would pull the wire
         // out from under the other.
+        // What a request calls itself is set on each request by the fetch (BrowserAgent), not once here: a
+        // version named at start-up is the version of the day the server was started.
         _http = handler is null ? new() : new(handler, disposeHandler: false);
-        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
 
         // Both read through the context at each ask rather than taken now: a
         // context's facade refuses until the owner has approved the capability,
