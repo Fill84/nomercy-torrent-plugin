@@ -311,6 +311,17 @@ another show and are left out, as for any search.
 7. **An unmarked address the browser reads without a challenge is read through the browser.** The solve
    leaves no cookie to replay there, and until 0.8.7 that was reported as "did not clear" (SceneSource on
    the owner's server, 27 December 2026).
+8. **A redirect is followed by the fetch, never by the client** (28 December 2026). The `Cookie` header is
+   set by hand for one host, and a client that follows by itself takes it to whichever host the answer
+   names. At most five are followed, for 301, 302, 303, 307 and 308, and never from https to plain http.
+   Each hop is a request in its own right: its host must be permitted, it goes through that host's gate,
+   and it carries that host's cookie, clearance and user agent and no other. A hop to a host that is not
+   permitted fails the source and names both hosts. A posted form (TorrentBay's signed request) is not sent
+   on at all.
+9. **An address that carries a key is never opened in a browser** (28 December 2026). The browser keeps a
+   profile and the profile keeps its history. An address that the blanking rule below would change is not
+   handed to the solver or read through a page: where it answers with a challenge, the source fails and
+   says why.
 
 Every error names the address it failed on, with anything matching
 `api_?key|apikey|passkey|token|secret|rss_?key` blanked out.
