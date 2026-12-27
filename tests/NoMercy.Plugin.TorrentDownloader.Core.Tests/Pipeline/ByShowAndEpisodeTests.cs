@@ -358,7 +358,7 @@ public class ByShowAndEpisodeTests
             .Answers("https://predb.me/?search=Ranma+1+2+S01E01&rss=1", Capture.Fixture("names-predb-search-ranma-s01e01.xml"))
             .Answers("https://api.srrdb.com/v1/search/ranma-1-2-s01e01", Capture.Fixture("names-srrdb-search-ranma-s01e01.json"))
             .Answers("https://api.predb.net/feed/?q=Ranma+1+2+S01E01", Capture.Fixture("names-predbnet-search-ranma-s01e01.xml"))
-            .Answers("https://www.scnsrc.me/feed/?s=Ranma+1+2+S01E01", Capture.Fixture("names-scenesource-search-ranma-s01e01.xml"));
+            .Answers("https://www.scnsrc.me/wp-json/wp/v2/posts?search=Ranma+1+2+S01E01&per_page=40", Capture.Fixture("scenesource-posts-search-ranma-1-2-s01e01.json"));
 
         ActivityJournal journal = new();
         FakeTorrentEngine engine = new();

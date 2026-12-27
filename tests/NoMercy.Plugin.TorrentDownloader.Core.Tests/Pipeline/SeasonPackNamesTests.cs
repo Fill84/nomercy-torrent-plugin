@@ -32,7 +32,7 @@ public sealed class SeasonPackNamesTests
     public const string MultiPack = "Adolescence.S01.DIRFIX.MULTI.1080p.WEB.X264-HiggsBoson";
     public const string FrenchPack = "Adolescence.S01.DIRFIX.FRENCH.720p.WEB.X264-HiggsBoson";
 
-    public const string SceneSourceSeason = "https://www.scnsrc.me/feed/?s=Adolescence+S01";
+    public const string SceneSourceSeason = "https://www.scnsrc.me/wp-json/wp/v2/posts?search=Adolescence+S01&per_page=40";
     public const string PreDbSeason = "https://predb.me/?search=Adolescence+S01&rss=1";
     public const string PreDbNetSeason = "https://api.predb.net/feed/?q=Adolescence+S01";
     public const string SrrDbSeason = "https://api.srrdb.com/v1/search/adolescence-s01";

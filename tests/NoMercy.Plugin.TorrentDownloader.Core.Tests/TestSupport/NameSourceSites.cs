@@ -8,25 +8,26 @@ using NoMercy.Plugin.TorrentDownloader.Core.Sources.Readers;
 namespace NoMercy.Plugin.TorrentDownloader.Core.Tests.TestSupport;
 
 /// <summary>
-/// The four name sources, answering with the pages captured from them
-/// on 15 September 2026.
+/// The four name sources, answering with what was captured from them.
 /// </summary>
 /// <remarks>
 /// The feeds are what each carried that day; the searches are each one asked about Silo S02E01, which
-/// all four answer. <c>docs/specs/release-names.md</c>. SceneSource here is its RSS shape, which it shipped
-/// until 27 December 2026 and which these captures are of; the RSS reader still reads the other three.
+/// all four answer. <c>docs/specs/release-names.md</c>. The captures are of 15 September and 14 and
+/// 15 October 2026. SceneSource's are its WordPress address's, which it is read from since 27 December 2026,
+/// captured that day and the next: its posts as they stood at the moment of the others' feeds, and each
+/// search as the site answers it now.
 /// </remarks>
 public static class NameSourceSites
 {
     public const string PreDbFeed = "https://predb.me/?rss=1";
     public const string SrrDbFeed = "https://www.srrdb.com/feed/srrs";
     public const string PreDbNetFeed = "https://api.predb.net/feed/";
-    public const string SceneSourceFeed = "https://www.scnsrc.me/feed/";
+    public const string SceneSourceFeed = "https://www.scnsrc.me/wp-json/wp/v2/posts?per_page=40";
 
     public const string PreDbSearch = "https://predb.me/?search=Silo+S02E01&rss=1";
     public const string SrrDbSearch = "https://api.srrdb.com/v1/search/silo-s02e01";
     public const string PreDbNetSearch = "https://api.predb.net/feed/?q=Silo+S02E01";
-    public const string SceneSourceSearch = "https://www.scnsrc.me/feed/?s=Silo+S02E01";
+    public const string SceneSourceSearch = "https://www.scnsrc.me/wp-json/wp/v2/posts?search=Silo+S02E01&per_page=40";
 
     public static readonly string[] Feeds = [PreDbFeed, SrrDbFeed, PreDbNetFeed, SceneSourceFeed];
 
@@ -52,11 +53,9 @@ public static class NameSourceSites
             SearchUrl = "https://api.predb.net/feed/?q={query}",
             Priority = 20,
         },
-        new("SceneSource", "rss", SceneSourceFeed)
+        new("SceneSource", "wp-posts", SceneSourceFeed)
         {
-            SearchUrl = "https://www.scnsrc.me/feed/?s={query}",
-            Gated = true,
-            SearchGated = true,
+            SearchUrl = "https://www.scnsrc.me/wp-json/wp/v2/posts?search={query}&per_page=40",
             Priority = 20,
         },
     ];
@@ -75,7 +74,7 @@ public static class NameSourceSites
             .Answers(PreDbFeed, Capture.Fixture("names-predb-feed.xml"), takes)
             .Answers(SrrDbFeed, Capture.Fixture("names-srrdb-feed.xml"), takes)
             .Answers(PreDbNetFeed, Capture.Fixture("names-predbnet-feed.xml"), takes)
-            .Answers(SceneSourceFeed, Capture.Fixture("names-scenesource-feed.xml"), takes);
+            .Answers(SceneSourceFeed, Capture.Fixture("scenesource-posts-before-2026-09-15.json"), takes);
     }
 
     /// <summary>Every search answering what it answered when asked about Silo S02E01.</summary>
@@ -85,12 +84,13 @@ public static class NameSourceSites
             .Answers(PreDbSearch, Capture.Fixture("names-predb-search-silo-s02e01.xml"))
             .Answers(SrrDbSearch, Capture.Fixture("names-srrdb-search-silo-s02e01.json"))
             .Answers(PreDbNetSearch, Capture.Fixture("names-predbnet-search-silo-s02e01.xml"))
-            .Answers(SceneSourceSearch, Capture.Fixture("names-scenesource-search-silo-s02e01.xml"));
+            .Answers(SceneSourceSearch, Capture.Fixture("scenesource-posts-search-silo-s02e01.json"));
     }
 
     /// <summary>
     /// Every search answering what it answered when asked about Adolescence S01, on 14 October 2026, and
-    /// srrDB what it answered about Adolescence S01E01 that day.
+    /// srrDB what it answered about Adolescence S01E01 that day. SceneSource is answered as its site does
+    /// now, for both.
     /// </summary>
     public static FakeFetch AnsweringAdolescenceSeason(this FakeFetch fetch)
     {
@@ -98,8 +98,9 @@ public static class NameSourceSites
             .Answers("https://predb.me/?search=Adolescence+S01&rss=1", Capture.Fixture("names-predb-search-adolescence-s01.xml"))
             .Answers("https://api.srrdb.com/v1/search/adolescence-s01", Capture.Fixture("names-srrdb-search-adolescence-s01.json"))
             .Answers("https://api.predb.net/feed/?q=Adolescence+S01", Capture.Fixture("names-predbnet-search-adolescence-s01.xml"))
-            .Answers("https://www.scnsrc.me/feed/?s=Adolescence+S01", Capture.Fixture("names-scenesource-search-adolescence-s01.xml"))
-            .Answers("https://api.srrdb.com/v1/search/adolescence-s01e01", Capture.Fixture("names-srrdb-search-adolescence-s01e01.json"));
+            .Answers("https://www.scnsrc.me/wp-json/wp/v2/posts?search=Adolescence+S01&per_page=40", Capture.Fixture("scenesource-posts-search-adolescence-s01.json"))
+            .Answers("https://api.srrdb.com/v1/search/adolescence-s01e01", Capture.Fixture("names-srrdb-search-adolescence-s01e01.json"))
+            .Answers("https://www.scnsrc.me/wp-json/wp/v2/posts?search=Adolescence+S01E01&per_page=40", Capture.Fixture("scenesource-posts-search-adolescence-s01e01.json"));
     }
 
     public static NameSources Over(

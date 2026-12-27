@@ -224,7 +224,7 @@ public class OnlyANamedReleaseTests
             $"https://predb.me/?search=South+Park+{episode.ToUpperInvariant()}&rss=1",
             $"https://api.srrdb.com/v1/search/south-park-{episode}",
             $"https://api.predb.net/feed/?q=South+Park+{episode.ToUpperInvariant()}",
-            $"https://www.scnsrc.me/feed/?s=South+Park+{episode.ToUpperInvariant()}",
+            $"https://www.scnsrc.me/wp-json/wp/v2/posts?search=South+Park+{episode.ToUpperInvariant()}&per_page=40",
         ];
     }
 
@@ -240,7 +240,7 @@ public class OnlyANamedReleaseTests
             .Answers(asked[0], Capture.Fixture($"names-predb-search-south-park-{episode}.xml"))
             .Answers(asked[1], Capture.Fixture($"names-srrdb-search-south-park-{episode}.json"))
             .Answers(asked[2], Capture.Fixture($"names-predbnet-search-south-park-{episode}.xml"))
-            .Answers(asked[3], Capture.Fixture($"names-scenesource-search-south-park-{episode}.xml"));
+            .Answers(asked[3], Capture.Fixture($"scenesource-posts-search-south-park-{episode}.json"));
     }
 
     /// <summary>

@@ -76,7 +76,7 @@ public class DeliveredCheckTests
         "https://predb.me/?search=South+Park+S29E03&rss=1",
         "https://api.srrdb.com/v1/search/south-park-s29e03",
         "https://api.predb.net/feed/?q=South+Park+S29E03",
-        "https://www.scnsrc.me/feed/?s=South+Park+S29E03",
+        "https://www.scnsrc.me/wp-json/wp/v2/posts?search=South+Park+S29E03&per_page=40",
     ];
 
     private static FakeFetch Searching()
@@ -85,7 +85,7 @@ public class DeliveredCheckTests
             .Answers(Searches[0], Capture.Fixture("names-predb-search-south-park-s29e03.xml"))
             .Answers(Searches[1], Capture.Fixture("names-srrdb-search-south-park-s29e03.json"))
             .Answers(Searches[2], Capture.Fixture("names-predbnet-search-south-park-s29e03.xml"))
-            .Answers(Searches[3], Capture.Fixture("names-scenesource-search-south-park-s29e03.xml"));
+            .Answers(Searches[3], Capture.Fixture("scenesource-posts-search-south-park-s29e03.json"));
     }
 
     private static DeliveredCheck Check(FakeFetch fetch)

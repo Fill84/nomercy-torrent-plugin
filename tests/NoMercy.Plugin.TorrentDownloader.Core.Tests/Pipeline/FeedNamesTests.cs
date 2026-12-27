@@ -59,7 +59,7 @@ public sealed class FeedNamesTests
         // absence.
         Assert.Contains(Capture.Rows("names-predb-feed.xml", "rss"), title => title.Contains("Project.S01E04", StringComparison.Ordinal));
         Assert.Contains(Capture.Rows("names-predb-feed.xml", "rss"), title => title.Contains("Project.S01E06", StringComparison.Ordinal));
-        Assert.Contains(Capture.Rows("names-scenesource-feed.xml", "rss"), title => title.StartsWith("Below Deck Mediterranean S11E15", StringComparison.Ordinal));
+        Assert.Contains(Capture.Rows("scenesource-posts-before-2026-09-15.json", "wp-posts"), title => title.StartsWith("Below Deck Mediterranean S11E15", StringComparison.Ordinal));
     }
 
     /// <remarks>
@@ -94,7 +94,7 @@ public sealed class FeedNamesTests
             CancellationToken.None);
 
         Assert.Empty(taken.All);
-        Assert.Contains("Forever Home S01 1080p MY5 WEB-DL AAC2.0 H.264-TBN", Capture.Rows("names-scenesource-feed.xml", "rss"));
+        Assert.Contains("Forever Home S01 1080p MY5 WEB-DL AAC2.0 H.264-TBN", Capture.Rows("scenesource-posts-before-2026-09-15.json", "wp-posts"));
     }
 
     /// <remarks>
