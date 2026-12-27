@@ -115,28 +115,33 @@ public sealed class ChallengeAwareFetch(
 
         if (gated)
         {
-            return await Gated(address, host, ct);
+            return await Gated(address, ct);
         }
 
-        FetchResult first = await Twice(address, host, ct);
+        Answer first = await Twice(address, ct);
 
-        if (first.Failure?.Outcome != FetchOutcome.Challenged)
+        if (first.Result.Failure?.Outcome != FetchOutcome.Challenged)
         {
-            return first;
+            return first.Result;
         }
 
         // A challenge on an address nobody marked, solved and tried again.
         if (solver is null)
         {
-            return first;
+            return first.Result;
+        }
+
+        if (KeptFromTheBrowser(first.At) is FetchResult keyed)
+        {
+            return keyed;
         }
 
         if (browserOff is not null)
         {
-            return NoBrowserFailure(address, host);
+            return NoBrowserFailure(first.At, first.At.Host);
         }
 
-        return await SolvedAndTried(address, host, ct);
+        return await SolvedAndTried(address, first.At, ct);
     }
 
     /// <summary>
@@ -157,14 +162,33 @@ public sealed class ChallengeAwareFetch(
     /// </remarks>
     public const int Solves = 2;
 
+    /// <summary>How many redirects one request is followed through.</summary>
+    private const int Redirects = 5;
+
+    /// <summary>What a request came to, and the address that said so: the last one a redirect led to.</summary>
+    private sealed record Answer(FetchResult Result, Uri At);
+
+    /// <summary>One request's answer: a result, or the address it sends the request on to.</summary>
+    private sealed record Reply(FetchResult? Result, Uri? Next = null);
+
     /// <summary>
     /// The challenge solved and the question asked again — twice at most — or the reason it could not be.
     /// </summary>
-    private async Task<FetchResult> SolvedAndTried(Uri address, string host, CancellationToken ct)
+    /// <remarks>
+    /// <paramref name="challenged"/> is the address that put the challenge up, which after a redirect is not
+    /// the one asked. The browser is given that one and the clearance is kept for its host; the question is
+    /// asked again from the start.
+    /// </remarks>
+    private async Task<FetchResult> SolvedAndTried(Uri address, Uri challenged, CancellationToken ct)
     {
         for (int solve = 0; solve < Solves; solve++)
         {
-            Clearance? clearance = await solver!.SolveAsync(address, ct);
+            if (KeptFromTheBrowser(challenged) is FetchResult keyed)
+            {
+                return keyed;
+            }
+
+            Clearance? clearance = await solver!.SolveAsync(challenged, ct);
 
             if (clearance is null)
             {
@@ -172,27 +196,52 @@ public sealed class ChallengeAwareFetch(
                 // browser was simply shown: SceneSource's JSON address answered a plain request with a
                 // challenge and the browser with the page (the owner's server, 27 December 2026). So the page
                 // is asked of the browser, as a marked address's is, and its failure is the sentence.
-                return await ThroughBrowser(address, ct, "This address answered with a challenge");
+                return await ThroughBrowser(challenged, ct, "This address answered with a challenge");
             }
 
-            clearances.Keep(host, clearance);
+            clearances.Keep(challenged.Host, clearance);
 
-            FetchResult tried = await Twice(address, host, ct);
+            Answer tried = await Twice(address, ct);
 
-            if (tried.Failure?.Outcome != FetchOutcome.Challenged)
+            if (tried.Result.Failure?.Outcome != FetchOutcome.Challenged)
             {
-                return tried;
+                return tried.Result;
             }
+
+            challenged = tried.At;
         }
 
         // Not a third go. A challenge still there after it was solved twice is a site this plugin cannot read
         // this run, which is a different sentence from the site refusing us.
-        clearances.Spend(host);
+        return StillChallenged(challenged);
+    }
+
+    private FetchResult StillChallenged(Uri at)
+    {
+        clearances.Spend(at.Host);
 
         return FetchResult.Failed(FetchFailure.For(
             FetchOutcome.Challenged,
-            address,
-            $"{host} was still behind a challenge after it was solved twice, so this plugin could not read it."));
+            at,
+            $"{at.Host} was still behind a challenge after it was solved twice, so this plugin could not read it."));
+    }
+
+    /// <summary>
+    /// The failure for an address that carries a key, or null for an address the browser may be given.
+    /// </summary>
+    /// <remarks>
+    /// The browser keeps its profile, and the profile keeps its history: an owner's indexer address with
+    /// <c>apikey=</c> in it would be written to disk there. What counts as a key is what
+    /// <see cref="Addresses.Redact"/> blanks, so the two cannot disagree.
+    /// </remarks>
+    private static FetchResult? KeptFromTheBrowser(Uri address)
+    {
+        return Addresses.Redact(address) == address.ToString()
+            ? null
+            : FetchResult.Failed(FetchFailure.For(
+                FetchOutcome.Challenged,
+                address,
+                $"{address.Host} answered with a challenge, and its address carries a key, so it is not opened in a browser."));
     }
 
     /// <summary>
@@ -202,12 +251,12 @@ public sealed class ChallengeAwareFetch(
     /// <c>run.md</c>: a question to a site that does not answer is asked at most twice. A host that answers
     /// — even with a refusal or a challenge — has answered, and is not asked again here.
     /// </remarks>
-    private async Task<FetchResult> Twice(Uri address, string host, CancellationToken ct)
+    private async Task<Answer> Twice(Uri address, CancellationToken ct)
     {
-        FetchResult first = await Plain(address, host, ct);
+        Answer first = await Plain(address, ct);
 
-        return first.Failure?.Outcome == FetchOutcome.Unreachable
-            ? await Plain(address, host, ct)
+        return first.Result.Failure?.Outcome == FetchOutcome.Unreachable
+            ? await Plain(address, ct)
             : first;
     }
 
@@ -234,21 +283,29 @@ public sealed class ChallengeAwareFetch(
     /// come from the tab that cleared it.
     /// </para>
     /// </remarks>
-    private async Task<FetchResult> Gated(Uri address, string host, CancellationToken ct)
+    private async Task<FetchResult> Gated(Uri address, CancellationToken ct)
     {
-        if (clearances.For(host) is not null)
-        {
-            FetchResult kept = await Twice(address, host, ct);
+        Uri challenged = address;
 
-            if (kept.Failure?.Outcome != FetchOutcome.Challenged)
+        if (clearances.For(address.Host) is not null)
+        {
+            Answer kept = await Twice(address, ct);
+
+            if (kept.Result.Failure?.Outcome != FetchOutcome.Challenged)
             {
-                return kept;
+                return kept.Result;
             }
 
             // It was good and is not any more. Spent rather than kept and
             // retried: a clearance that no longer clears is a clearance to
             // throw away.
-            clearances.Spend(host);
+            challenged = kept.At;
+            clearances.Spend(challenged.Host);
+        }
+
+        if (KeptFromTheBrowser(challenged) is FetchResult keyed)
+        {
+            return keyed;
         }
 
         // Skipped here, before any solve is tried: with the browser off, every solve is a start that is
@@ -256,40 +313,42 @@ public sealed class ChallengeAwareFetch(
         // After the clearance above, because a host that cleared earlier needs no browser to be read.
         if (browserOff is not null)
         {
-            return NoBrowserFailure(address, host);
+            return NoBrowserFailure(challenged, challenged.Host);
         }
 
         if (solver is not null)
         {
             for (int solve = 0; solve < Solves; solve++)
             {
-                Clearance? earned = await solver.SolveAsync(address, ct);
+                if (KeptFromTheBrowser(challenged) is FetchResult sentOn)
+                {
+                    return sentOn;
+                }
+
+                Clearance? earned = await solver.SolveAsync(challenged, ct);
 
                 if (earned is null)
                 {
                     // Cleared without a cookie to replay: the page can only come from the tab that cleared it.
-                    return await ThroughBrowser(address, ct, "This address is behind a challenge");
+                    return await ThroughBrowser(challenged, ct, "This address is behind a challenge");
                 }
 
-                clearances.Keep(host, earned);
+                clearances.Keep(challenged.Host, earned);
 
-                FetchResult after = await Twice(address, host, ct);
+                Answer after = await Twice(address, ct);
 
-                if (after.Failure?.Outcome != FetchOutcome.Challenged)
+                if (after.Result.Failure?.Outcome != FetchOutcome.Challenged)
                 {
-                    return after;
+                    return after.Result;
                 }
+
+                challenged = after.At;
             }
 
-            clearances.Spend(host);
-
-            return FetchResult.Failed(FetchFailure.For(
-                FetchOutcome.Challenged,
-                address,
-                $"{host} was still behind a challenge after it was solved twice, so this plugin could not read it."));
+            return StillChallenged(challenged);
         }
 
-        return await ThroughBrowser(address, ct, "This address is behind a challenge");
+        return await ThroughBrowser(challenged, ct, "This address is behind a challenge");
     }
 
     /// <summary>
@@ -332,12 +391,85 @@ public sealed class ChallengeAwareFetch(
             : FetchResult.Fetched(body);
     }
 
-    private Task<FetchResult> Plain(Uri address, string host, CancellationToken ct)
+    /// <summary>
+    /// A request over plain HTTP, followed through the redirects it is answered with.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Followed here and not by the client. The <c>Cookie</c> header is set by hand for one host, and a
+    /// client that follows by itself takes it to whichever host the answer names, without asking whether
+    /// that host is permitted.
+    /// </para>
+    /// <para>
+    /// So every hop is a request in its own right: its host's grant, its host's gate, and its host's cookie,
+    /// clearance and user agent. Outside the gate of the hop before, or two redirects to one host could each
+    /// hold a place the other is waiting for.
+    /// </para>
+    /// </remarks>
+    private async Task<Answer> Plain(Uri address, CancellationToken ct)
     {
-        return gate.RunAsync(host, async token => await Send(address, host, token), ct);
+        Uri at = address;
+
+        for (int followed = 0; ; followed++)
+        {
+            Reply reply = await gate.RunAsync(at.Host, async token => await Send(at, at.Host, token), ct);
+
+            if (reply.Next is not Uri next)
+            {
+                return new(reply.Result!, at);
+            }
+
+            if (followed == Redirects)
+            {
+                return new(
+                    FetchResult.Failed(FetchFailure.For(
+                        FetchOutcome.Refused,
+                        at,
+                        $"{at.Host} sent the request on more than {Redirects} times, so this plugin stopped following it.")),
+                    at);
+            }
+
+            if (!await grants.HasAsync(PluginGrantKind.NetworkHost, next.Host, ct))
+            {
+                gate.NotPermitted(next.Host);
+
+                return new(
+                    FetchResult.Failed(FetchFailure.For(
+                        FetchOutcome.NotPermitted,
+                        next,
+                        $"{at.Host} sent the request on to {next.Host}, which the server has not granted, so it was not asked.")),
+                    next);
+            }
+
+            at = next;
+        }
     }
 
-    private async Task<FetchResult> Send(Uri address, string host, CancellationToken ct)
+    /// <summary>
+    /// Where a redirect sends the request, or null when the answer is not one this fetch follows.
+    /// </summary>
+    /// <remarks>
+    /// Never from https to plain http, where the cookie would cross the wire in the clear; the client that
+    /// used to follow these did not either. An answer not followed is a refusal with its status.
+    /// </remarks>
+    private static Uri? SentOnTo(HttpResponseMessage response, Uri from)
+    {
+        if (response.StatusCode is not (HttpStatusCode.MovedPermanently
+                or HttpStatusCode.Found
+                or HttpStatusCode.SeeOther
+                or HttpStatusCode.TemporaryRedirect
+                or HttpStatusCode.PermanentRedirect)
+            || response.Headers.Location is not Uri location
+            || !Uri.TryCreate(from, location, out Uri? next)
+            || (next.Scheme != Uri.UriSchemeHttps && next.Scheme != from.Scheme))
+        {
+            return null;
+        }
+
+        return next;
+    }
+
+    private async Task<Reply> Send(Uri address, string host, CancellationToken ct)
     {
         try
         {
@@ -356,44 +488,52 @@ public sealed class ChallengeAwareFetch(
                 // it turns every later request into the same refusal.
                 clearances.Spend(host);
 
-                return FetchResult.Failed(FetchFailure.For(
+                return new(FetchResult.Failed(FetchFailure.For(
                     FetchOutcome.Challenged,
                     address,
-                    $"{host} answered with a challenge."));
+                    $"{host} answered with a challenge.")));
             }
 
             if (IsRateLimited(response.StatusCode))
             {
                 gate.Refused(host);
 
-                return FetchResult.Failed(FetchFailure.For(
+                return new(FetchResult.Failed(FetchFailure.For(
                     FetchOutcome.RateLimited,
                     address,
-                    $"{host} answered {(int)response.StatusCode} and is being asked less often."));
+                    $"{host} answered {(int)response.StatusCode} and is being asked less often.")));
+            }
+
+            // Before the refusal below: a redirect is an answer, and the clearance it was asked with still holds.
+            if (SentOnTo(response, address) is Uri next)
+            {
+                gate.Succeeded(host);
+
+                return new(null, next);
             }
 
             if (!response.IsSuccessStatusCode)
             {
                 clearances.Spend(host);
 
-                return FetchResult.Failed(FetchFailure.For(
+                return new(FetchResult.Failed(FetchFailure.For(
                     FetchOutcome.Refused,
                     address,
-                    $"{host} answered {(int)response.StatusCode}."));
+                    $"{host} answered {(int)response.StatusCode}.")));
             }
 
             gate.Succeeded(host);
 
-            return FetchResult.Fetched(body);
+            return new(FetchResult.Fetched(body));
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             // A cancellation the caller asked for is not a fetch failure, so it
             // is let through; anything else is the host not answering.
-            return FetchResult.Failed(FetchFailure.For(
+            return new(FetchResult.Failed(FetchFailure.For(
                 FetchOutcome.Unreachable,
                 address,
-                $"{host} did not answer: {exception.Message}"));
+                $"{host} did not answer: {exception.Message}")));
         }
     }
 

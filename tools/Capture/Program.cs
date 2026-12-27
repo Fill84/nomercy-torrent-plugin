@@ -161,10 +161,8 @@ internal static class Program
         await using DeveloperTabs tabs = new(dataFolder, logger);
         BrowserSolver solver = new(tabs, logger);
 
-        using HttpClient http = new();
-        http.DefaultRequestHeaders.TryAddWithoutValidation(
-            "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        // Follows no redirect, as the plugin's own client does not: the fetch follows them.
+        using HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false });
 
         ChallengeAwareFetch fetch = new(http, gate, new EverythingPermitted(), new ClearanceStore(shipped), solver, solver);
 

@@ -70,7 +70,11 @@ public sealed class Chain : IAsyncDisposable
         // out from under the other.
         // What a request calls itself is set on each request by the fetch (BrowserAgent), not once here: a
         // version named at start-up is the version of the day the server was started.
-        _http = handler is null ? new() : new(handler, disposeHandler: false);
+        // The chain's own client follows no redirect: the fetch does, so that each host is asked for as itself
+        // (ChallengeAwareFetch).
+        _http = handler is null
+            ? new(new HttpClientHandler { AllowAutoRedirect = false })
+            : new(handler, disposeHandler: false);
 
         // Both read through the context at each ask rather than taken now: a
         // context's facade refuses until the owner has approved the capability,
