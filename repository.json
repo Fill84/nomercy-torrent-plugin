@@ -10,6 +10,14 @@
       "projectUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin",
       "versions": [
         {
+          "version": "0.8.6",
+          "targetAbi": "12.5",
+          "downloadUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin/releases/download/v0.8.6/NoMercy.Plugin.TorrentDownloader-0.8.6.zip",
+          "checksum": "f512163892815e4f352bbc9e0278f8a34aec21d4fa18782919caf4dde0ba34ce",
+          "changelog": "The sources behind a challenge are read again, in a browser the plugin starts itself, and three sources that had gone quiet answer again.",
+          "timestamp": "2026-12-27T01:25:08Z"
+        },
+        {
           "version": "0.8.5",
           "targetAbi": "12.5",
           "downloadUrl": "https://forgejo.phillippepelzer.me/FiLL/nomercy-torrent-plugin/releases/download/v0.8.5/NoMercy.Plugin.TorrentDownloader-0.8.5.zip",
