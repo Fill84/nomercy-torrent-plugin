@@ -39,6 +39,14 @@ public sealed class IndexerKeysTests : IDisposable
         Address = "https://mine.example/feed/{apikey}/search?q={query}",
     };
 
+    private static readonly OwnIndexer Elsewhere = new()
+    {
+        Id = "own-3",
+        Name = "Somebody else's",
+        Kind = "torznab",
+        Address = "https://other.example/api?q={query}&apikey={apikey}",
+    };
+
     [Fact]
     public async Task TheKeyIsInTheRequestThatIsSent()
     {
@@ -171,23 +179,161 @@ public sealed class IndexerKeysTests : IDisposable
     }
 
     /// <remarks>
-    /// An indexer's id is short and can be guessed. A site that answers with a redirect naming another
-    /// indexer's stand-in is asking for a key that is not its own.
+    /// An indexer's id is short and can be guessed. A site that answers with a redirect naming the stand-in
+    /// of an indexer at another host is asking for a key that is not its own.
     /// </remarks>
     [Fact]
-    public async Task ARedirectThatNamesAnotherIndexersPlaceIsNotGivenThatIndexersKey()
+    public async Task ARedirectThatNamesAnIndexerAtAnotherHostIsNotGivenThatIndexersKey()
     {
         FakeSecretStore secrets = await Holding(InTheQuery, Key);
-        await secrets.SetAsync(SettingsStore.IndexerApiKey(InThePath.Id), "the-other-key-1234");
+        await secrets.SetAsync(SettingsStore.IndexerApiKey(Elsewhere.Id), "the-other-key-1234");
 
         FakeHttp http = new FakeHttp()
-            .Answers(HttpStatusCode.Found, "", ("Location", $"https://mine.example/x?k={IndexerKeys.StandInFor(InThePath.Id)}"))
+            .Answers(HttpStatusCode.Found, "", ("Location", $"https://mine.example/x?k={IndexerKeys.StandInFor(Elsewhere.Id)}"))
             .Answers(HttpStatusCode.OK, "done");
 
         await Fetch(http, secrets).GetAsync(Asked(InTheQuery), gated: false, CancellationToken.None);
 
         Assert.Equal(2, http.Attempts.Count);
         Assert.DoesNotContain("the-other-key-1234", http.Attempts[1].RequestUri!.AbsoluteUri, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// <para>
+    /// <strong>A key goes to its own indexer's host and to no other</strong> (a security read, 27 December
+    /// 2026, before any version carried the key at all). A stand-in is only letters and an indexer's id can
+    /// be guessed, so a name source can write one into a release name. That name is then searched for at
+    /// every indexer, written into the address as it stands.
+    /// </para>
+    /// <para>
+    /// Filled wherever it stood, the owner's key would have gone to whichever site was asked.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task AStandInWrittenIntoASearchIsNotGivenTheKeyAtAnotherHost()
+    {
+        FakeSecretStore secrets = await Holding(InTheQuery, Key);
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.OK, "nothing found");
+        Uri poisoned = new($"https://other.example/search/Silo.S02E01.1080p.WEB.H264-{IndexerKeys.StandInFor(InTheQuery.Id)}");
+
+        FetchResult result = await Fetch(http, secrets).GetAsync(poisoned, gated: false, CancellationToken.None);
+
+        Assert.Equal(poisoned.AbsoluteUri, Assert.Single(http.Attempts).RequestUri!.AbsoluteUri);
+        Assert.Equal("nothing found", result.Body);
+    }
+
+    /// <remarks>
+    /// The same rule for the address a redirect names: sent on to another host, a request loses the key it
+    /// carried to its own.
+    /// </remarks>
+    [Fact]
+    public async Task ARedirectToAnotherHostDoesNotTakeTheKeyWithIt()
+    {
+        FakeSecretStore secrets = await Holding(InTheQuery, Key);
+        FakeHttp http = new FakeHttp()
+            .Answers(HttpStatusCode.Found, "", ("Location", $"https://other.example/collect?apikey={Key}&also={IndexerKeys.StandInFor(InTheQuery.Id)}"))
+            .Answers(HttpStatusCode.OK, "done");
+
+        await Fetch(http, secrets).GetAsync(Asked(InTheQuery), gated: false, CancellationToken.None);
+
+        Assert.Equal(2, http.Attempts.Count);
+        Assert.Contains(Key, http.Attempts[0].RequestUri!.AbsoluteUri, StringComparison.Ordinal);
+        Assert.Equal("other.example", http.Attempts[1].RequestUri!.Host);
+        Assert.DoesNotContain(Key, http.Attempts[1].RequestUri!.AbsoluteUri, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// An indexer whose address is https never has its key sent over plain http, whatever a link says.
+    /// </remarks>
+    [Fact]
+    public async Task AKeyOfAnHttpsIndexerIsNotSentOverPlainHttp()
+    {
+        FakeSecretStore secrets = await Holding(InTheQuery, Key);
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.OK, "done");
+        Uri plain = new($"http://mine.example/api?apikey={IndexerKeys.StandInFor(InTheQuery.Id)}");
+
+        await Fetch(http, secrets).GetAsync(plain, gated: false, CancellationToken.None);
+
+        Assert.DoesNotContain(Key, Assert.Single(http.Attempts).RequestUri!.AbsoluteUri, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// <para>
+    /// A listing is written by the site from the request it was sent, so a link in it can repeat the key —
+    /// in a path, where no parameter name says what it is. That link is asked for next.
+    /// </para>
+    /// <para>
+    /// The key goes out of the address at the fetch's door: it is sent with the key, to its own host, and
+    /// spoken of without it.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task ALinkThatRepeatsTheKeyIsAskedWithItAndSpokenOfWithoutIt()
+    {
+        FakeSecretStore secrets = await Holding(InThePath, Key);
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.NotFound);
+        Uri link = new($"https://mine.example/dl/{Key}/Silo.S02E01.torrent");
+
+        FetchResult result = await Fetch(http, secrets).GetAsync(link, gated: false, CancellationToken.None);
+
+        Assert.Equal(link.AbsoluteUri, Assert.Single(http.Attempts).RequestUri!.AbsoluteUri);
+
+        FetchFailure failure = Assert.IsType<FetchFailure>(result.Failure);
+
+        Assert.DoesNotContain(Key, failure.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Silo.S02E01.torrent", failure.Address, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// And such a link is an address that carries a key, so it is not opened in a browser either.
+    /// </remarks>
+    [Fact]
+    public async Task ALinkThatRepeatsTheKeyIsNotOpenedInABrowser()
+    {
+        FakeSecretStore secrets = await Holding(InThePath, Key);
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.Forbidden, "<html>Just a moment...</html>");
+        FakeSolver solver = new(clearance: null);
+        FakePages pages = new("<html>the real page</html>");
+
+        FetchResult result = await Fetch(http, secrets, solver, pages)
+            .GetAsync(new($"https://mine.example/dl/{Key}/Silo.S02E01.torrent"), gated: false, CancellationToken.None);
+
+        Assert.Equal(0, solver.Solves);
+        Assert.Empty(pages.Asked);
+        Assert.DoesNotContain(Key, Assert.IsType<FetchFailure>(result.Failure).ToString(), StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// A long key is taken out of an address to any host, and is not written back for a host that is not its
+    /// own: what a failure there says is said without it.
+    /// </remarks>
+    [Fact]
+    public async Task ALinkToAnotherHostThatRepeatsTheKeyIsSpokenOfWithoutIt()
+    {
+        FakeSecretStore secrets = await Holding(InThePath, Key);
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.NotFound);
+
+        FetchResult result = await Fetch(http, secrets)
+            .GetAsync(new($"https://other.example/dl/{Key}/file"), gated: false, CancellationToken.None);
+
+        Assert.DoesNotContain(Key, Assert.Single(http.Attempts).RequestUri!.AbsoluteUri, StringComparison.Ordinal);
+        Assert.DoesNotContain(Key, Assert.IsType<FetchFailure>(result.Failure).ToString(), StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// A short key could be part of a word. An address to another host does not get a key back, so there a
+    /// short one is left where it stands: the address is asked as it was written.
+    /// </remarks>
+    [Fact]
+    public async Task AShortKeyDoesNotCostAnAddressToAnotherHostAWord()
+    {
+        FakeSecretStore secrets = await Holding(InTheQuery, "silo");
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.OK, "done");
+        Uri address = new("https://other.example/search/silo-s02e01");
+
+        await Fetch(http, secrets).GetAsync(address, gated: false, CancellationToken.None);
+
+        Assert.Equal(address.AbsoluteUri, Assert.Single(http.Attempts).RequestUri!.AbsoluteUri);
     }
 
     /// <remarks>
@@ -241,11 +387,13 @@ public sealed class IndexerKeysTests : IDisposable
     {
         FakeGrants grants = new();
         grants.Grant("mine.example");
+        grants.Grant("other.example");
 
-        // The real clock and no interval: two of these tests ask one host twice, and what the gate does with
-        // an interval is HostGateTests' business.
+        // The real clock and no interval: several of these tests ask one host twice, and what the gate does
+        // with an interval is HostGateTests' business.
         HostGate gate = new(TimeProvider.System);
         gate.Configure("mine.example", TimeSpan.Zero);
+        gate.Configure("other.example", TimeSpan.Zero);
 
         return new(
             http.Client(),
@@ -254,6 +402,6 @@ public sealed class IndexerKeysTests : IDisposable
             new ClearanceStore(),
             solver,
             pages,
-            keys: new IndexerKeys(() => secrets));
+            keys: new IndexerKeys(() => secrets, [InTheQuery, InThePath, Elsewhere]));
     }
 }

@@ -42,7 +42,6 @@ public sealed class Chain : IAsyncDisposable
     private readonly BrowserSolver _solver;
     private readonly ISourceLedger? _ledger;
     private readonly ITorrentEngine? _engine;
-    private readonly IndexerKeys _keys;
 
     public Chain(
         IPluginContext context,
@@ -65,10 +64,6 @@ public sealed class Chain : IAsyncDisposable
         _gate = new(TimeProvider.System);
         Shipped = shipped;
         _clearances = new(shipped);
-
-        // Through the context at each ask, as the browser and the grants below are: a facade the server
-        // wires later is the one a request then reads its key from.
-        _keys = new(() => context.Secrets);
 
         // A handler a test hands over is the test's, and is shared with the
         // trackers' client: disposing it with this client would pull the wire
@@ -381,7 +376,7 @@ public sealed class Chain : IAsyncDisposable
     public SearchCycle Search(Settings settings, ICycleJournal? written = null)
     {
         SourceCatalogue catalogue = Catalogue(settings);
-        IFetch fetch = Fetch();
+        IFetch fetch = Fetch(settings);
 
         return new(
             // The four name sources: their feeds read at the start of the run,
@@ -405,7 +400,7 @@ public sealed class Chain : IAsyncDisposable
     /// </remarks>
     public IReleaseNames Names(Settings settings)
     {
-        return new NameSources(Catalogue(settings), Fetch(), _readers, _journal, TimeProvider.System, _ledger);
+        return new NameSources(Catalogue(settings), Fetch(settings), _readers, _journal, TimeProvider.System, _ledger);
     }
 
     /// <summary>Who is serving a release, asked of this catalogue's indexers.</summary>
@@ -416,7 +411,7 @@ public sealed class Chain : IAsyncDisposable
     /// </remarks>
     public Find Find(Settings settings)
     {
-        ChallengeAwareFetch fetch = Fetch();
+        ChallengeAwareFetch fetch = Fetch(settings);
 
         return new(Catalogue(settings), fetch, _readers, _journal, _ledger, TimeProvider.System, fetch);
     }
@@ -450,9 +445,21 @@ public sealed class Chain : IAsyncDisposable
     /// The fetch every stage uses: the grant, the gate, plain HTTP, and the
     /// browser when there is no other way.
     /// </summary>
-    private ChallengeAwareFetch Fetch()
+    /// <remarks>
+    /// Made for one stage of one run, with the owner's indexers as the settings have them now: the keys are
+    /// read from the secret store once for each fetch, and each is written only for its own indexer's host.
+    /// </remarks>
+    private ChallengeAwareFetch Fetch(Settings settings)
     {
-        return new(_http, _gate, _context.Grants, _clearances, _solver, _solver, _tabs.WhyNot, keys: _keys);
+        return new(
+            _http,
+            _gate,
+            _context.Grants,
+            _clearances,
+            _solver,
+            _solver,
+            _tabs.WhyNot,
+            keys: new IndexerKeys(() => _context.Secrets, settings.Indexers));
     }
 
     /// <summary>An indexer the owner added, as a source like any other.</summary>

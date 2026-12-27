@@ -97,6 +97,9 @@ public class AddressesTests
     [InlineData(
         "https://someone:hunter2@x.example/api?apikey=abc and http://other:pass@y.example/",
         "https://x.example/api?apikey=*** and http://y.example/")]
+    [InlineData(
+        "Asking http://someone:hun'ter\"2<3>@x.example/api for Silo.",
+        "Asking http://x.example/api for Silo.")]
     public void AUserNameAndPasswordInALineOfTextAreLeftOut(string line, string said)
     {
         Assert.Equal(said, Addresses.RedactText(line));

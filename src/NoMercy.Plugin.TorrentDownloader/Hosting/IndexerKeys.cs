@@ -6,8 +6,8 @@ using NoMercy.PluginSdk.Abstractions;
 namespace NoMercy.Plugin.TorrentDownloader.Hosting;
 
 /// <summary>
-/// The API keys of the owner's own indexers: read from the secret store as a request is sent, and put into
-/// that request and into nothing else.
+/// The API keys of the owner's own indexers: put into a request to that indexer's own host as it is sent,
+/// and into nothing else.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,10 +22,19 @@ namespace NoMercy.Plugin.TorrentDownloader.Hosting;
 /// parameter, and a key in a path has no name.
 /// </para>
 /// <para>
-/// Read at each request and kept nowhere: a key the owner changes is the key of the next request.
+/// <strong>A key goes to its own indexer's host and to no other.</strong> A stand-in is only letters, and
+/// an indexer's id can be guessed, so anybody can write one: a name source in a release name, a site in a
+/// link or a redirect. Filled wherever it stood, the owner's key for one indexer would have gone to
+/// whichever site was asked for that name (found by a security read on 27 December 2026, before any version
+/// carried it). So the host of the indexer's own address is the one host its key is written for, and never
+/// over plain http for an indexer whose address is https.
+/// </para>
+/// <para>
+/// Read once for each fetch, which is made for one stage of one run: a key the owner changes is the key of
+/// the next run.
 /// </para>
 /// </remarks>
-public sealed class IndexerKeys(Func<IPluginSecretStore> secrets)
+public sealed class IndexerKeys(Func<IPluginSecretStore> secrets, IReadOnlyList<OwnIndexer> indexers)
 {
     /// <summary>What the owner writes in an indexer's address where its key goes.</summary>
     public const string Placeholder = "{apikey}";
@@ -38,8 +47,10 @@ public sealed class IndexerKeys(Func<IPluginSecretStore> secrets)
     /// query. Braces do not: they are written out as <c>%7B</c> and <c>%7D</c>, in one place and not another.
     /// </remarks>
     private static readonly Regex StandIn = new(
-        "__apikey_(?<id>(?:[0-9A-F]{2})+)__",
+        "__apikey_(?:[0-9A-F]{2})+__",
         RegexOptions.CultureInvariant);
+
+    private Held? _held;
 
     /// <summary>What stands in an address in place of this indexer's key.</summary>
     public static string StandInFor(string indexerId)
@@ -55,117 +66,178 @@ public sealed class IndexerKeys(Func<IPluginSecretStore> secrets)
         return indexer.Address.Replace(Placeholder, StandInFor(indexer.Id), StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Whether <paramref name="address"/> has a place for a key in it.</summary>
+    /// <summary>
+    /// Whether <paramref name="address"/> has what reads as a place for a key in it, whoever wrote it there.
+    /// </summary>
     public static bool HasAPlaceForAKey(Uri address)
     {
         return StandIn.IsMatch(address.AbsoluteUri);
     }
 
     /// <summary>
-    /// The keys <paramref name="address"/> has a place for, read from the secret store now.
+    /// The keys, read from the secret store the first time this is asked.
     /// </summary>
-    public async Task<IndexerKeysOfARequest> ForAsync(Uri address, CancellationToken ct)
+    /// <remarks>
+    /// A store that cannot be read is a key that is not stored: that indexer is not asked and says so, and
+    /// every other source is asked as before.
+    /// </remarks>
+    public async Task<Held> ReadAsync(CancellationToken ct)
     {
-        MatchCollection places = StandIn.Matches(address.AbsoluteUri);
-
-        if (places.Count == 0)
+        if (_held is Held read)
         {
-            return IndexerKeysOfARequest.None;
+            return read;
         }
 
-        Dictionary<string, string> found = new(StringComparer.Ordinal);
+        List<Place> places = [];
 
-        foreach (Match place in places)
+        foreach (OwnIndexer indexer in indexers)
         {
-            if (found.ContainsKey(place.Value))
+            if (!indexer.Address.Contains(Placeholder, StringComparison.OrdinalIgnoreCase)
+                || !Uri.TryCreate(Carried(indexer).Replace("{query}", "q", StringComparison.Ordinal), UriKind.Absolute, out Uri? own)
+                || places.Any(place => place.StandIn == StandInFor(indexer.Id)))
             {
                 continue;
             }
 
-            string indexerId = Encoding.UTF8.GetString(Convert.FromHexString(place.Groups["id"].Value));
-            string? key = await secrets().GetAsync(SettingsStore.IndexerApiKey(indexerId), ct);
+            string? key;
 
-            if (string.IsNullOrEmpty(key))
+            try
             {
-                return IndexerKeysOfARequest.NotStored;
+                key = await secrets().GetAsync(SettingsStore.IndexerApiKey(indexer.Id), ct);
+            }
+            catch (Exception unread) when (unread is not OperationCanceledException)
+            {
+                key = null;
             }
 
-            found[place.Value] = key;
+            places.Add(new(
+                StandInFor(indexer.Id),
+                own.IdnHost,
+                own.Scheme == Uri.UriSchemeHttps,
+                string.IsNullOrEmpty(key) ? null : key));
         }
 
-        return new(found, missing: false);
-    }
-}
+        Held held = places.Count == 0 ? Held.None : new(places);
 
-/// <summary>
-/// The keys one request carries, for as long as that request and the redirects it is answered with last.
-/// </summary>
-public sealed class IndexerKeysOfARequest
-{
-    /// <summary>A request with no place for a key.</summary>
-    public static readonly IndexerKeysOfARequest None = new(new Dictionary<string, string>(), missing: false);
+        _held = held;
 
-    /// <summary>A request with a place for a key the secret store does not hold.</summary>
-    public static readonly IndexerKeysOfARequest NotStored = new(new Dictionary<string, string>(), missing: true);
-
-    private readonly IReadOnlyDictionary<string, string> _keyByStandIn;
-
-    internal IndexerKeysOfARequest(IReadOnlyDictionary<string, string> keyByStandIn, bool missing)
-    {
-        _keyByStandIn = keyByStandIn;
-        Missing = missing;
+        return held;
     }
 
-    /// <summary>Whether the address has a place for a key that is not stored.</summary>
-    public bool Missing { get; }
-
-    /// <summary>
-    /// <paramref name="address"/> as it is sent: each stand-in replaced with its key.
-    /// </summary>
-    /// <remarks>
-    /// Only the stand-ins this request started with. A redirect that names another indexer's stand-in is a
-    /// site asking for a key that is not its own, and it is sent on as written.
-    /// </remarks>
-    public Uri Sent(Uri address)
+    /// <param name="StandIn">What stands in an address for this indexer's key.</param>
+    /// <param name="Host">The one host the key is written for.</param>
+    /// <param name="Secure">Whether the indexer's own address is https, so the key never goes over http.</param>
+    /// <param name="Key">The key, or null when none is stored.</param>
+    internal sealed record Place(string StandIn, string Host, bool Secure, string? Key)
     {
-        if (_keyByStandIn.Count == 0)
+        /// <summary>Whether this indexer's key may be written into a request to <paramref name="address"/>.</summary>
+        public bool IsFor(Uri address)
         {
-            return address;
+            return string.Equals(address.IdnHost, Host, StringComparison.OrdinalIgnoreCase)
+                && !(Secure && address.Scheme == Uri.UriSchemeHttp);
         }
-
-        string text = address.AbsoluteUri;
-
-        foreach ((string standIn, string key) in _keyByStandIn)
-        {
-            text = text.Replace(standIn, Uri.EscapeDataString(key), StringComparison.Ordinal);
-        }
-
-        return new(text);
     }
 
     /// <summary>
-    /// <paramref name="address"/> as it is spoken of: each key in it replaced with its stand-in.
+    /// The keys as a fetch holds them: nothing here reads the store.
     /// </summary>
-    /// <remarks>
-    /// For the address a redirect names, which is written by the site from the request it was sent and so
-    /// can repeat the key.
-    /// </remarks>
-    public Uri Hidden(Uri address)
+    public sealed class Held
     {
-        if (_keyByStandIn.Count == 0)
+        /// <summary>
+        /// The length from which a key is taken out of an address to any host.
+        /// </summary>
+        /// <remarks>
+        /// An address to the indexer's own host loses any key, and gets it back as it is sent. To another
+        /// host it does not get it back, so a short key that happened to be part of a word would cost that
+        /// address the word. A real key is thirty-two characters or more.
+        /// </remarks>
+        public const int LongEnoughToBeNoWord = 16;
+
+        /// <summary>No own indexer has a place for a key.</summary>
+        public static readonly Held None = new([]);
+
+        private readonly IReadOnlyList<Place> _places;
+
+        internal Held(IReadOnlyList<Place> places)
         {
-            return address;
+            _places = places;
         }
 
-        string text = address.AbsoluteUri;
-
-        foreach ((string standIn, string key) in _keyByStandIn)
+        /// <summary>
+        /// Whether <paramref name="address"/> has a place for a key of its own host's indexer that is not
+        /// stored.
+        /// </summary>
+        public bool Missing(Uri address)
         {
-            text = text
-                .Replace(Uri.EscapeDataString(key), standIn, StringComparison.Ordinal)
-                .Replace(key, standIn, StringComparison.Ordinal);
+            if (_places.Count == 0)
+            {
+                return false;
+            }
+
+            string text = address.AbsoluteUri;
+
+            return _places.Any(place => place.Key is null
+                && place.IsFor(address)
+                && text.Contains(place.StandIn, StringComparison.Ordinal));
         }
 
-        return new(text);
+        /// <summary>
+        /// <paramref name="address"/> as it is sent: the stand-in of each indexer on this host replaced with
+        /// its key.
+        /// </summary>
+        /// <remarks>
+        /// A stand-in for another host's indexer is sent as written, whoever wrote it there.
+        /// </remarks>
+        public Uri Sent(Uri address)
+        {
+            if (_places.Count == 0)
+            {
+                return address;
+            }
+
+            string text = address.AbsoluteUri;
+
+            foreach (Place place in _places)
+            {
+                if (place.Key is not null && place.IsFor(address))
+                {
+                    text = text.Replace(place.StandIn, Uri.EscapeDataString(place.Key), StringComparison.Ordinal);
+                }
+            }
+
+            return new(text);
+        }
+
+        /// <summary>
+        /// <paramref name="address"/> as it is spoken of: each key in it replaced with its stand-in.
+        /// </summary>
+        /// <remarks>
+        /// For an address a site wrote from the request it was sent, which can repeat the key: a redirect,
+        /// or a link in a listing that is then asked for.
+        /// </remarks>
+        public Uri Hidden(Uri address)
+        {
+            if (_places.Count == 0)
+            {
+                return address;
+            }
+
+            string text = address.AbsoluteUri;
+            string was = text;
+
+            foreach (Place place in _places)
+            {
+                if (place.Key is null || (place.Key.Length < LongEnoughToBeNoWord && !place.IsFor(address)))
+                {
+                    continue;
+                }
+
+                text = text
+                    .Replace(Uri.EscapeDataString(place.Key), place.StandIn, StringComparison.Ordinal)
+                    .Replace(place.Key, place.StandIn, StringComparison.Ordinal);
+            }
+
+            return ReferenceEquals(text, was) ? address : new(text);
+        }
     }
 }

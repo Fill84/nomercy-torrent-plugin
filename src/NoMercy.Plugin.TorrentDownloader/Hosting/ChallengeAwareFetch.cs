@@ -100,6 +100,11 @@ public sealed class ChallengeAwareFetch(
 
     public async Task<FetchResult> GetAsync(Uri address, bool gated, CancellationToken ct)
     {
+        // A key a site wrote into this address — a link in a listing, read from the request it was sent —
+        // goes out of it here, before anything is said about the address or decided with it. It is written
+        // back as the request is sent, and only to its own indexer's host (IndexerKeys).
+        address = (await Keys(ct)).Hidden(address);
+
         string host = address.Host;
 
         if (!await grants.HasAsync(PluginGrantKind.NetworkHost, host, ct))
@@ -410,11 +415,11 @@ public sealed class ChallengeAwareFetch(
     /// </remarks>
     private async Task<Answer> Plain(Uri address, CancellationToken ct)
     {
-        // Read now and held for this request and its redirects only. The address in hand keeps the
-        // stand-in throughout, so whatever is said about this request is said without the key.
-        IndexerKeysOfARequest held = keys is null ? IndexerKeysOfARequest.None : await keys.ForAsync(address, ct);
+        // The address in hand keeps the stand-in throughout, so whatever is said about this request is said
+        // without the key.
+        IndexerKeys.Held held = await Keys(ct);
 
-        if (held.Missing)
+        if (held.Missing(address))
         {
             return new(
                 FetchResult.Failed(FetchFailure.For(
@@ -485,11 +490,18 @@ public sealed class ChallengeAwareFetch(
         return next;
     }
 
-    private async Task<Reply> Send(Uri address, IndexerKeysOfARequest held, string host, CancellationToken ct)
+    /// <summary>The owner's own indexers' keys, read once for this fetch.</summary>
+    private async Task<IndexerKeys.Held> Keys(CancellationToken ct)
+    {
+        return keys is null ? IndexerKeys.Held.None : await keys.ReadAsync(ct);
+    }
+
+    private async Task<Reply> Send(Uri address, IndexerKeys.Held held, string host, CancellationToken ct)
     {
         try
         {
-            // The one place a stored key is written into an address: the request itself.
+            // The one place a stored key is written into an address: the request itself, and only when it
+            // goes to that key's own indexer's host.
             Uri sent = held.Sent(address);
 
             using HttpRequestMessage request = new(HttpMethod.Get, sent);

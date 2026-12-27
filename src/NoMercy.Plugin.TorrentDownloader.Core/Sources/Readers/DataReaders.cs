@@ -306,9 +306,9 @@ public sealed class SrrdbReader : ISourceReader
 /// </summary>
 /// <remarks>
 /// The standard shape an indexer manager answers, so one entry in the settings
-/// reaches whatever the owner already runs. Its API key never appears here: it
-/// is in the address the fetch was given, and every failure that names an
-/// address blanks it.
+/// reaches whatever the owner already runs. Its API key never appears here: the
+/// address the fetch is given names the indexer where the key goes, and the key
+/// is written into the request as it is sent.
 /// </remarks>
 public sealed class TorznabReader : ISourceReader
 {

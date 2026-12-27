@@ -335,11 +335,21 @@ another show and are left out, as for any search.
    0.8.8 nothing put it anywhere: `{apikey}` was documented, the key was stored, the Sources page said
    "set", and the request went out with the placeholder in it, so an own indexer that needs a key never
    answered. From the catalogue on, the address carries a stand-in that names the indexer
-   (`IndexerKeys.StandInFor`), and the fetch reads the key from the secret store at each request and writes
-   it into that request only. So a failure, the journal, a page and the log are written from an address the
-   key was never in. A redirect that repeats the key is followed, and the address it named is spoken of
-   with the stand-in. A redirect that names another indexer's stand-in is not given that indexer's key. An
-   indexer whose address has a place for a key and none is stored is not asked, and says so.
+   (`IndexerKeys.StandInFor`), and the fetch reads the keys from the secret store once for a stage of a
+   run and writes a key into the request only. So a failure, the journal, a page and the log are written
+   from an address the key was never in. An indexer whose address has a place for a key and none is stored
+   is not asked, and says so.
+   - **A key goes to its own indexer's host and to no other**, and never over plain http for an indexer
+     whose address is https. A stand-in is only letters and an indexer's id can be guessed, so anybody can
+     write one: a name source in a release name, a site in a link or a redirect. Filled wherever it stood,
+     the owner's key would have gone to whichever site was asked for that name. A stand-in at another host
+     is sent as written. A redirect to another host does not take the key with it.
+   - **A key a site wrote into an address goes out of it at the fetch's door.** A listing and a redirect
+     are written from the request the site was sent, so a link can repeat the key, in a path as readily
+     as in a parameter. The fetch puts the stand-in in its place before anything is said about the
+     address or decided with it, and writes the key back as it is sent to its own host. A key of fewer
+     than sixteen characters is taken out only of an address to its own host: to another host it would
+     not be written back, and a short key can be part of a word.
 
 Every error names the address it failed on, with anything matching
 `api_?key|apikey|passkey|token|secret|rss_?key` blanked out, and without any user name and password. A line
