@@ -64,13 +64,16 @@ runs — the name pool is gone (migration `014`).
    (`docs/04-domain.md` § Season packs).
 4. A feed or a search that fails gives nothing that run; the others are read all the same.
 
-**Measured on 14 October 2026**, saved as `tests/fixtures/names-*-search-adolescence-s01.*`: asked
+**Measured on 14 October 2026**, saved as `tests/fixtures/names-*-search-adolescence-s01.*` (SceneSource's as
+`scenesource-posts-search-adolescence-s01.json`, asked of its WordPress address on 27 December 2026): asked
 `Adolescence S01`, SceneSource answered with FLUX's 1080p pack and nothing else, srrDB with two
 HiggsBoson DIRFIX packs among the season's single episodes, and PreDB and PreDB.net with single episodes
 only. Asked the same that day for Silo S02, Dark Matter S01, The Bear S03 and Slow Horses S04, srrDB and
 PreDB.net named no pack at all; the packs SceneSource carries are P2P groups' (FLUX, TBN).
 
-**Measured on 15 September 2026** through the plugin's own fetch, and saved as `tests/fixtures/names-*`:
+**Measured on 15 September 2026** through the plugin's own fetch, and saved as `tests/fixtures/names-*`
+(SceneSource's as `scenesource-posts-before-2026-09-15.json` and `scenesource-posts-search-silo-s02e01.json`,
+asked of its WordPress address on 27 December 2026):
 the four feeds answered 40 (PreDB), 100 (srrDB), 20 (PreDB.net) and 40 (SceneSource) items. PreDB, srrDB
 and PreDB.net carry largely the same scene posts, and srrDB's feed spells its dashes as `&#45;`, which the reader
 turns back into dashes. SceneSource prints names with spaces and often with the episode's title
@@ -271,6 +274,7 @@ not a broken reader.
 challenge (403, `Cf-Mitigated: challenge`), and `/wp-json/wp/v2/posts` answered 200 `application/json`
 six times out of six with twenty seconds between them. The answer is a list of posts, one a release:
 the name is `title.rendered`, written with spaces and HTML-encoded, and the date is `date_gmt`.
+Some titles are encoded twice (`Timoth&amp;eacute;e`), so a reader decodes a title twice and no more.
 **Do not add `_fields=`**: with it the same address was challenged three times out of three. Anything
 that is not a list of posts is a failed source, not nought names. It is the one name source that also
 names releases that are not scene releases.
@@ -321,10 +325,12 @@ another show and are left out, as for any search.
 9. **An address that carries a key is never opened in a browser** (28 December 2026). The browser keeps a
    profile and the profile keeps its history. An address that the blanking rule below would change is not
    handed to the solver or read through a page: where it answers with a challenge, the source fails and
-   says why.
+   says why. A user name and password in front of the host count as a key. A passkey written into the path
+   cannot be told from any other part of the path, so the rule does not see it: an owner's indexer carries
+   its key in the query (`apikey=`).
 
 Every error names the address it failed on, with anything matching
-`api_?key|apikey|passkey|token|secret|rss_?key` blanked out.
+`api_?key|apikey|passkey|token|secret|rss_?key` blanked out, and without any user name and password.
 
 ## How a run asks the indexers
 
