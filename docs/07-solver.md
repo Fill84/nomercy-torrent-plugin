@@ -109,19 +109,39 @@ The plugin's own browser, whichever of the family was granted (`Solver/OwnChrome
   `--user-data-dir=<data folder>/chrome-profile`, `--no-first-run`, `--no-default-browser-check`,
   `--disable-background-mode`, `--window-position=-32000,-32000`, `--window-size=1280,1024`,
   `--disable-features=CalculateNativeWinOcclusion`, `--disable-backgrounding-occluded-windows`,
-  `--disable-renderer-backgrounding`, `about:blank`. The last three switches keep a window nobody can see
-  from being slowed down, which matters on a locked server. No `--headless`, no `--enable-automation`.
-- **The profile is kept between runs.** A kept profile keeps its cookies and needs no clearing up.
+  `--disable-renderer-backgrounding`, `--disk-cache-size=52428800`, `about:blank`. The three switches before
+  the cache limit keep a window nobody can see from being slowed down, which matters on a locked server. No
+  `--headless`, no `--enable-automation`.
+- **The profile is kept between runs.** A kept profile keeps its cookies and needs no clearing up. Its disk
+  cache is limited to 50 MB since 28 December 2026: the profile measured 161 MB on the owner's server after
+  one run.
 - **Asked where its control channel is** on the port the plugin chose:
   `GET http://127.0.0.1:<port>/json/version` names the WebSocket in `webSocketDebuggerUrl`. It is asked
   every 150 ms until it answers. No redirect is followed, and the only address accepted is
   `ws://127.0.0.1:<that port>/…`, written exactly so. No file can say
   this: Chrome writes its port file only when it was given port 0 (measured 27 December 2026: started on a
   named port it ran for 60 seconds, filled its profile and wrote none).
+- **Confirmed by what the browser itself says, where it says it.** Between the plugin choosing a free port
+  and the browser binding it, another local program could take the port and answer that question. Measured
+  28 December 2026, started the plugin's way: Chrome 159 and Brave 159 write
+  `DevTools listening on ws://127.0.0.1:<port>/devtools/browser/<id>` on their error output within a second;
+  Edge 159 writes nothing there. So the error output is watched for that line. Once seen, its address is the
+  one used, held to the same rule, and an answer from `/json/version` naming another address is refused:
+  another program answered on the port. An answer that comes first waits 2 seconds for the line, then is used
+  as before. With Edge, and with a browser slower than those 2 seconds, the answer is all there is.
 - **Spoken to over the DevTools protocol** (`Solver/DevTools/`), on that WebSocket. A command unanswered for 30 seconds fails; a closed channel
   fails everything waiting. `Runtime.enable` is never sent: nothing needs it, and a site sees an automated
-  browser by it.
+  browser by it. One message from the browser may hold 32 MB; beyond that the channel is closed and what
+  waits fails saying so. A page's markup is the largest thing asked for, and EZTV's measured 680 KB
+  (28 December 2026).
 - **One Chrome, one page per host**, kept for the run. A second host opens a second page.
+- **Closed once it has stood idle for 60 seconds** (since 28 December 2026): no tab in use and none asked
+  for. Until then it stayed up, its control port open on the loopback address, from the first page until the
+  run ended, which could be many minutes after the last page was read. The next page starts it again, and the
+  kept profile still has its cookies. Nothing is closed while a tab is in use, however long a solve takes.
+- **It loads whatever the page it is sent to loads** (adverts, the challenge's own frames), which the
+  server's browser did not: that one aborted every request to a host outside the manifest. The plugin only
+  ever sends it to the catalogue's addresses.
 - **At the run's end** `Browser.close`, up to 5 seconds for the exit, then the process tree is killed. The
   server kills it too when the plugin stops.
 - **A Chrome that will not start** is not started again until the run ends, and the failure carries the

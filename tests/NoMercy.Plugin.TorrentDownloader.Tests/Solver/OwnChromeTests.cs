@@ -614,7 +614,8 @@ public sealed class OwnChromeTests : IDisposable
         await next.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.True(chrome.Handles[0].Disposed);
-        Assert.Equal(2, chrome.Spawned.Count);    }
+        Assert.Equal(2, chrome.Spawned.Count);
+    }
 
     [Fact]
     public async Task AnIdleCloseThatFailsThrowsNothingAndALaterPageStillWorks()
@@ -638,7 +639,8 @@ public sealed class OwnChromeTests : IDisposable
 
         await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.Equal(2, chrome.Spawned.Count);    }
+        Assert.Equal(2, chrome.Spawned.Count);
+    }
 
     [Fact]
     public async Task TheRunsEndWhileAnIdleCloseIsPendingClosesTheBrowserOnce()

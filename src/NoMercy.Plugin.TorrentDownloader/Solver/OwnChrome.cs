@@ -9,8 +9,8 @@ using NoMercy.PluginSdk.Abstractions;
 namespace NoMercy.Plugin.TorrentDownloader.Solver;
 
 /// <summary>
-/// The one Chrome the plugin starts for itself: started when a page is first wanted, stopped at the run's
-/// end.
+/// The one Chrome the plugin starts for itself: started when a page is first wanted, stopped when it has
+/// stood idle and at the run's end.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -27,6 +27,12 @@ namespace NoMercy.Plugin.TorrentDownloader.Solver;
 /// loopback address. It is this plugin's own Chrome that is asked and never another host. Chrome writes
 /// that address to a file only when it was given port 0 (measured 27 December 2026).
 /// </para>
+/// <para>
+/// Another program could take the port before the browser binds it, and answer for it. Chrome and Brave also
+/// print the address on their error output, which only the process the plugin started can write. Where that
+/// line is seen it is the address used, and a different answer is refused. Edge prints none (measured
+/// 28 December 2026).
+/// </para>
 /// </remarks>
 internal sealed class OwnChrome(
     Func<IPluginProcess> process,
@@ -39,6 +45,12 @@ internal sealed class OwnChrome(
     Func<int, CancellationToken, Task<Uri?>>? ask = null) : IDisposable
 {
     private const int StderrLinesKept = 5;
+
+    /// <summary>What Chrome and Brave write on their error output before the address of the control channel.</summary>
+    private const string Listening = "DevTools listening on ";
+
+    /// <summary>How long an answer on the port waits for that line before it is used without it.</summary>
+    private static readonly TimeSpan LineGrace = TimeSpan.FromSeconds(2);
 
     /// <summary>How long one question on the port may take before it counts as not yet answered.</summary>
     private static readonly TimeSpan AskTimeout = TimeSpan.FromSeconds(2);
@@ -97,6 +109,36 @@ internal sealed class OwnChrome(
         }
     }
 
+    /// <summary>
+    /// Stops Chrome if <paramref name="stillIdle"/> still says so once it is this call's turn. Never throws:
+    /// nobody waits for it.
+    /// </summary>
+    /// <remarks>
+    /// The turn is the one a start takes, so the two never overlap. The question is asked inside it: a page
+    /// asked for while this waited is seen, and one asked for afterwards starts a new Chrome.
+    /// </remarks>
+    public async Task StopIfAsync(Func<bool> stillIdle)
+    {
+        await _turn.WaitAsync();
+
+        try
+        {
+            if (_running is not null && stillIdle())
+            {
+                logger.LogDebug("The plugin's own browser stood idle, so it is closed.");
+                await EndAsync();
+            }
+        }
+        catch (Exception failure)
+        {
+            logger.LogDebug("The idle browser could not be closed: {Reason}", failure.Message);
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
+
     /// <summary>Stops Chrome and forgets a failed start. Never throws: it ends a run.</summary>
     public async Task StopAsync()
     {
@@ -120,7 +162,8 @@ internal sealed class OwnChrome(
 
     /// <summary>
     /// The arguments measured clearing on 27 December 2026. The last three switches keep a window nobody can
-    /// see from being slowed down, which matters on a locked server.
+    /// see from being slowed down, which matters on a locked server. The cache limit, 50 MB, is newer: the
+    /// kept profile measured 161 MB on the owner's server after one run.
     /// </summary>
     private static string[] Arguments(int port, string profile)
     {
@@ -137,6 +180,7 @@ internal sealed class OwnChrome(
             "--disable-features=CalculateNativeWinOcclusion",
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
+            "--disk-cache-size=52428800",
             "about:blank",
         ];
     }
@@ -165,12 +209,13 @@ internal sealed class OwnChrome(
 
         // Both are read to their end, or Chrome blocks on a full pipe.
         Queue<string> lastWords = new();
+        TaskCompletionSource<string> announced = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = DrainAsync(handle.StandardOutput, null);
-        Task errors = DrainAsync(handle.StandardError, lastWords);
+        Task errors = DrainAsync(handle.StandardError, lastWords, announced);
 
         try
         {
-            Uri address = await AddressAsync(handle, port, errors, lastWords, ct);
+            Uri address = await AddressAsync(handle, port, announced.Task, errors, lastWords, ct);
             IDevToolsSocket socket = await connect(address, ct).WaitAsync(startTimeout, time, ct);
 
             DevToolsClient client = new(socket, time);
@@ -218,6 +263,7 @@ internal sealed class OwnChrome(
     private async Task<Uri> AddressAsync(
         IPluginProcessHandle handle,
         int port,
+        Task<string> announced,
         Task errors,
         Queue<string> lastWords,
         CancellationToken ct)
@@ -226,17 +272,34 @@ internal sealed class OwnChrome(
 
         while (true)
         {
-            if (await (ask ?? AskChromeAsync)(port, ct).WaitAsync(startTimeout, time, ct) is Uri address)
-            {
-                // What answers is then spoken to and told where to go, so it is exactly what was asked: this
-                // machine, on that port. Compared as written, since a name or another spelling is not it.
-                string expected = $"ws://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}/";
+            Task<Uri?> asking = (ask ?? AskChromeAsync)(port, ct).WaitAsync(startTimeout, time, ct);
 
-                return address.OriginalString.StartsWith(expected, StringComparison.Ordinal)
-                    ? address
+            // The line needs no answer on the port beside it, so a question still open is not waited for.
+            await Task.WhenAny(asking, announced);
+            Uri? answered = asking.IsCompleted ? await asking : null;
+
+            if (answered is not null && !announced.IsCompleted)
+            {
+                // An error output that has ended will say nothing more, so it is not waited for.
+                await Task.WhenAny(announced, errors, Task.Delay(LineGrace, time, ct));
+                ct.ThrowIfCancellationRequested();
+            }
+
+            if (announced.IsCompleted)
+            {
+                string line = await announced;
+                Uri said = OnThePort(line, port);
+
+                return answered is null || answered.OriginalString == line
+                    ? said
                     : throw new InvalidOperationException(
-                        $"The browser's control channel was said to be at {address.OriginalString} and not at {expected}, "
-                        + "so it is not used.");
+                        $"Another program answered on port {port.ToString(CultureInfo.InvariantCulture)}: it named "
+                        + $"{answered.OriginalString}, and the browser said {line}. So it is not used.");
+            }
+
+            if (answered is not null)
+            {
+                return OnThePort(answered.OriginalString, port);
             }
 
             if (handle.HasExited)
@@ -265,6 +328,21 @@ internal sealed class OwnChrome(
         }
     }
 
+    /// <summary>The address as written, or a refusal when it is not this machine on that port.</summary>
+    /// <remarks>
+    /// What answers there is spoken to and told where to go, so it is exactly what was asked. Compared as
+    /// written, since a name or another spelling is not it.
+    /// </remarks>
+    private static Uri OnThePort(string address, int port)
+    {
+        string expected = $"ws://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}/";
+
+        return address.StartsWith(expected, StringComparison.Ordinal)
+            ? new(address)
+            : throw new InvalidOperationException(
+                $"The browser's control channel was said to be at {address} and not at {expected}, so it is not used.");
+    }
+
     /// <summary>
     /// Asks the Chrome on <paramref name="port"/> of this machine for the address of its control channel.
     /// Null while it has none to give: a connection refused while Chrome is still coming up is not a failure.
@@ -291,12 +369,20 @@ internal sealed class OwnChrome(
         }
     }
 
-    private static async Task DrainAsync(TextReader reader, Queue<string>? keep)
+    private static async Task DrainAsync(
+        TextReader reader,
+        Queue<string>? keep,
+        TaskCompletionSource<string>? announced = null)
     {
         try
         {
             while (await reader.ReadLineAsync() is string line)
             {
+                if (line.StartsWith(Listening, StringComparison.Ordinal))
+                {
+                    announced?.TrySetResult(line[Listening.Length..].Trim());
+                }
+
                 if (keep is null)
                 {
                     continue;

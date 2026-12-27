@@ -19,13 +19,21 @@ public sealed class DevToolsException(string message) : Exception(message);
 /// </para>
 /// <para>
 /// A channel that closes fails every command still waiting, and every command asked afterwards. A command
-/// Chrome never answers fails after <see cref="DefaultTimeout"/>, so a hung Chrome cannot hold a run.
+/// Chrome never answers fails after <see cref="DefaultTimeout"/>, so a hung Chrome cannot hold a run. One
+/// message longer than <see cref="DefaultMaxMessageBytes"/> closes the channel, so no page can make the
+/// server's memory grow without end.
 /// </para>
 /// </remarks>
 public sealed class DevToolsClient : IAsyncDisposable
 {
     /// <summary>How long Chrome is given to answer one command.</summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The most one message from the browser may hold: 32 MB. A page's markup is the largest thing asked
+    /// for, and EZTV's measured 680 KB.
+    /// </summary>
+    public const int DefaultMaxMessageBytes = 32 * 1024 * 1024;
 
     private readonly IDevToolsSocket _socket;
     private readonly TimeProvider _time;
@@ -34,14 +42,17 @@ public sealed class DevToolsClient : IAsyncDisposable
     private readonly SemaphoreSlim _sending = new(1, 1);
     private readonly CancellationTokenSource _closing = new();
     private readonly Task _listening;
+    private readonly int _maxMessageBytes;
     private int _last;
     private volatile bool _closed;
+    private string _whyClosed = "The control channel to the browser is closed.";
 
-    public DevToolsClient(IDevToolsSocket socket, TimeProvider? time = null, TimeSpan? timeout = null, int maxMessageBytes = 0)
+    public DevToolsClient(IDevToolsSocket socket, TimeProvider? time = null, TimeSpan? timeout = null, int maxMessageBytes = DefaultMaxMessageBytes)
     {
         _socket = socket;
         _time = time ?? TimeProvider.System;
         _timeout = timeout ?? DefaultTimeout;
+        _maxMessageBytes = maxMessageBytes;
         _listening = ListenAsync(_closing.Token);
     }
 
@@ -126,9 +137,9 @@ public sealed class DevToolsClient : IAsyncDisposable
         return bytes.WrittenSpan.ToArray();
     }
 
-    private static IOException Gone()
+    private IOException Gone()
     {
-        return new("The control channel to the browser is closed.");
+        return new(_whyClosed);
     }
 
     /// <summary>Reads until the channel closes, putting a message split over several frames together.</summary>
@@ -148,6 +159,17 @@ public sealed class DevToolsClient : IAsyncDisposable
                 }
 
                 message.Advance(read.Count);
+
+                // Looked at with every frame: a message need never end.
+                if (message.WrittenCount > _maxMessageBytes)
+                {
+                    _whyClosed = $"The browser sent more than the limit of {_maxMessageBytes} bytes in one message, "
+                                 + "so its control channel was closed.";
+                    _closed = true;
+                    await _socket.DisposeAsync();
+
+                    return;
+                }
 
                 if (!read.EndOfMessage)
                 {

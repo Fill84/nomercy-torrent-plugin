@@ -11,7 +11,9 @@ namespace NoMercy.Plugin.TorrentDownloader.Solver;
 /// </summary>
 /// <remarks>
 /// One page per host, kept for the run, as <see cref="HostTabs"/> does and for the same reason: a clearance
-/// is issued per host. No tab is handed out unless a Chrome is granted and on disk. The server's refusal to
+/// is issued per host. Chrome itself is closed once no tab has been in use or asked for during 60 seconds,
+/// so its control port is not left open until the run ends; the next page starts it again, and the kept
+/// profile still has its cookies. No tab is handed out unless a Chrome is granted and on disk. The server's refusal to
 /// start it is kept for the rest of the run and forgotten at its end, so an approval given in the meantime
 /// takes effect on the next run without a restart.
 /// </remarks>
@@ -36,12 +38,23 @@ public sealed class OwnChromeTabs : IBrowserTabs
     /// <summary>Where the page is now.</summary>
     public const string AddressExpression = "location.href";
 
+    /// <summary>How long no tab is in use or asked for before the Chrome is closed.</summary>
+    private static readonly TimeSpan IdleAfter = TimeSpan.FromSeconds(60);
+
     private readonly ChromeGrant _grant;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
     private readonly OwnChrome _chrome;
     private readonly Dictionary<string, OwnChromeTab> _tabs = new(StringComparer.OrdinalIgnoreCase);
-    private readonly SemaphoreSlim _guard = new(1, 1);
+
+    /// <summary>Held over the tabs, how often each is handed out, and the idle clock.</summary>
+    private readonly Lock _guard = new();
+
+    private ITimer? _idleClock;
+
+    /// <summary>Which idle time the clock is counting. A tick of an earlier one closes nothing.</summary>
+    private long _idleTime;
+
     private string? _binary;
     private string? _refused;
     private string? _lastRefusal;
@@ -104,21 +117,18 @@ public sealed class OwnChromeTabs : IBrowserTabs
         // The server finds the granted file by its name.
         _binary = Path.GetFileNameWithoutExtension(granted);
 
-        await _guard.WaitAsync(ct);
-
-        try
+        lock (_guard)
         {
             if (!_tabs.TryGetValue(host, out OwnChromeTab? tab))
             {
-                tab = new(ConnectAsync, _time, _logger);
+                tab = new(ConnectAsync, HandBack, _time, _logger);
                 _tabs[host] = tab;
             }
 
+            tab.InUse++;
+            StopIdleClock();
+
             return tab;
-        }
-        finally
-        {
-            _guard.Release();
         }
     }
 
@@ -126,16 +136,11 @@ public sealed class OwnChromeTabs : IBrowserTabs
     {
         OwnChromeTab[] open;
 
-        await _guard.WaitAsync(ct);
-
-        try
+        lock (_guard)
         {
             open = [.. _tabs.Values];
             _tabs.Clear();
-        }
-        finally
-        {
-            _guard.Release();
+            StopIdleClock();
         }
 
         foreach (OwnChromeTab tab in open)
@@ -154,6 +159,51 @@ public sealed class OwnChromeTabs : IBrowserTabs
         await CloseAllAsync(CancellationToken.None);
 
         _chrome.Dispose();
+    }
+
+    /// <summary>Takes one hand-out of a tab back. With no tab left in use, the idle time starts.</summary>
+    private void HandBack(OwnChromeTab tab)
+    {
+        lock (_guard)
+        {
+            if (tab.InUse == 0)
+            {
+                return;
+            }
+
+            tab.InUse--;
+
+            // Only the tabs of this run count: one from before the run's end holds nothing open.
+            if (_tabs.Values.Any(one => one.InUse > 0))
+            {
+                return;
+            }
+
+            StopIdleClock();
+            long idleTime = _idleTime;
+
+            // A clock for each idle time: a tick already on its way cannot be called back, only told apart.
+            _idleClock = _time.CreateTimer(_ => _ = CloseIdleAsync(idleTime), null, IdleAfter, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    /// <summary>Called with <see cref="_guard"/> held.</summary>
+    private void StopIdleClock()
+    {
+        _idleTime++;
+        _idleClock?.Dispose();
+        _idleClock = null;
+    }
+
+    private Task CloseIdleAsync(long idleTime)
+    {
+        return _chrome.StopIfAsync(() =>
+        {
+            lock (_guard)
+            {
+                return idleTime == _idleTime;
+            }
+        });
     }
 
     private async Task<DevToolsClient> ConnectAsync(CancellationToken ct)
@@ -182,6 +232,7 @@ public sealed class OwnChromeTabs : IBrowserTabs
 /// <summary>One host's page in the plugin's own Chrome, opened at its first navigation.</summary>
 internal sealed class OwnChromeTab(
     Func<CancellationToken, Task<DevToolsClient>> connect,
+    Action<OwnChromeTab> handBack,
     TimeProvider time,
     ILogger logger) : IBrowserTab
 {
@@ -193,6 +244,9 @@ internal sealed class OwnChromeTab(
     private string? _session;
     private Uri? _address;
     private bool _closed;
+
+    /// <summary>How often it is handed out and not yet back. The tabs' to count, under their lock.</summary>
+    public int InUse { get; set; }
 
     public async Task GoToAsync(Uri url, CancellationToken ct)
     {
@@ -285,9 +339,11 @@ internal sealed class OwnChromeTab(
         return null;
     }
 
-    /// <summary>Handed back, not closed: the page is the run's.</summary>
+    /// <summary>Handed back, not closed: the page is the run's, or the Chrome's until it stands idle.</summary>
     public ValueTask DisposeAsync()
     {
+        handBack(this);
+
         return ValueTask.CompletedTask;
     }
 
