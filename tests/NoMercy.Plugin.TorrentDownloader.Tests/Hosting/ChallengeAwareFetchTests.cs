@@ -582,6 +582,244 @@ public class ChallengeAwareFetchTests
         Assert.Equal("the agent it was issued to", string.Join(" ", Assert.Single(http.Attempts).Headers.GetValues("User-Agent")));
     }
 
+    /// <remarks>
+    /// The <c>Cookie</c> header is set by hand, per host. A client that follows a redirect by itself takes it
+    /// along, so a source answering 302 to another host handed that host this one's cookie and clearance.
+    /// </remarks>
+    [Fact]
+    public async Task ARedirectToAnotherHostIsDressedForThatHostAndNotForTheOneItCameFrom()
+    {
+        FakeHttp http = new FakeHttp()
+            .Answers(HttpStatusCode.Found, "", ("Location", "https://predb.me/listing"))
+            .Answers(HttpStatusCode.OK, "the listing");
+        ClearanceStore clearances = new(TwoCookies);
+        clearances.Keep("mine.example", new("the-clearance", "the agent it was issued to"));
+        FakeTimeProvider clock = new(new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero));
+
+        FetchResult result = await Fetch(http, clearances: clearances, time: clock)
+            .GetAsync(new("https://mine.example/search"), gated: false, CancellationToken.None);
+
+        Assert.Equal("the listing", result.Body);
+        Assert.Equal(2, http.Attempts.Count);
+        Assert.Equal("https://predb.me/listing", http.Attempts[1].RequestUri!.ToString());
+        Assert.Equal("first=1; cf_clearance=the-clearance", Assert.Single(http.Attempts[0].Headers.GetValues("Cookie")));
+        Assert.Equal("second=2", Assert.Single(http.Attempts[1].Headers.GetValues("Cookie")));
+        Assert.Equal(BrowserAgent.For(clock.GetUtcNow()), string.Join(" ", http.Attempts[1].Headers.GetValues("User-Agent")));
+    }
+
+    /// <remarks>
+    /// The first request to a host is refused where the owner has not permitted it. A redirect was a way
+    /// round that: the second host was asked without the question ever being put.
+    /// </remarks>
+    [Fact]
+    public async Task ARedirectToAHostThatIsNotPermittedIsNotFollowedAndNamesBothHosts()
+    {
+        FakeHttp http = new FakeHttp()
+            .Answers(HttpStatusCode.Found, "", ("Location", "https://elsewhere.example/listing?apikey=hunter2"));
+
+        FetchResult result = await Fetch(http)
+            .GetAsync(new("https://mine.example/search"), gated: false, CancellationToken.None);
+
+        Assert.Equal(FetchOutcome.NotPermitted, result.Failure?.Outcome);
+        Assert.Contains("mine.example", result.Failure!.Reason, StringComparison.Ordinal);
+        Assert.Contains("elsewhere.example", result.Failure.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", result.Failure.ToString(), StringComparison.Ordinal);
+        Assert.Single(http.Attempts);
+    }
+
+    [Fact]
+    public async Task ARedirectOnTheSameHostIsFollowedAndStillCarriesThatHostsCookie()
+    {
+        FakeHttp http = new FakeHttp()
+            .Answers(HttpStatusCode.MovedPermanently, "", ("Location", "https://mine.example/moved"))
+            .Answers(HttpStatusCode.OK, "the listing");
+
+        FetchResult result = await Fetch(http, clearances: new ClearanceStore(TwoCookies))
+            .GetAsync(new("https://mine.example/search"), gated: false, CancellationToken.None);
+
+        Assert.Equal("the listing", result.Body);
+        Assert.Equal("first=1", Assert.Single(http.Attempts[1].Headers.GetValues("Cookie")));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.MovedPermanently)]
+    [InlineData(HttpStatusCode.Found)]
+    [InlineData(HttpStatusCode.SeeOther)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.PermanentRedirect)]
+    public async Task ARelativeLocationIsReadAgainstTheAddressItCameFrom(HttpStatusCode status)
+    {
+        FakeHttp http = new FakeHttp()
+            .Answers(status, "", ("Location", "../other/page?q=Silo"))
+            .Answers(HttpStatusCode.OK, "the final body");
+
+        FetchResult result = await Fetch(http)
+            .GetAsync(new("https://mine.example/search/deep/listing"), gated: false, CancellationToken.None);
+
+        Assert.Equal("https://mine.example/search/other/page?q=Silo", http.Attempts[1].RequestUri!.ToString());
+        Assert.Equal("the final body", result.Body);
+    }
+
+    [Fact]
+    public async Task FiveRedirectsInARowAreFollowed()
+    {
+        FakeHttp http = Redirecting(5).Answers(HttpStatusCode.OK, "the final body");
+
+        FetchResult result = await Fetch(http)
+            .GetAsync(new("https://mine.example/0"), gated: false, CancellationToken.None);
+
+        Assert.Equal("the final body", result.Body);
+        Assert.Equal(6, http.Attempts.Count);
+    }
+
+    /// <remarks>The request itself and five followed: the sixth redirect is answered and not followed.</remarks>
+    [Fact]
+    public async Task SixRedirectsInARowFailAfterSixRequests()
+    {
+        FakeHttp http = Redirecting(6);
+
+        FetchResult result = await Fetch(http)
+            .GetAsync(new("https://mine.example/0"), gated: false, CancellationToken.None);
+
+        Assert.Equal(FetchOutcome.Refused, result.Failure?.Outcome);
+        Assert.Contains("more than 5 times", result.Failure!.Reason, StringComparison.Ordinal);
+        Assert.Equal(6, http.Attempts.Count);
+    }
+
+    /// <remarks>
+    /// A hop is a request to that host, so what the host says about being asked too often widens its own
+    /// gap and leaves the first host's alone.
+    /// </remarks>
+    [Fact]
+    public async Task AHopGoesThroughTheGateOfTheHostItGoesTo()
+    {
+        HostGate gate = new(TimeProvider.System);
+        gate.Configure("mine.example", TimeSpan.FromMilliseconds(1));
+        gate.Configure("predb.me", TimeSpan.FromMilliseconds(1));
+
+        FakeHttp http = new FakeHttp()
+            .Answers(HttpStatusCode.Found, "", ("Location", "https://predb.me/listing"))
+            .Answers(HttpStatusCode.TooManyRequests);
+
+        FetchResult result = await Fetch(http, gate: gate)
+            .GetAsync(new("https://mine.example/search"), gated: false, CancellationToken.None);
+
+        Assert.Equal(FetchOutcome.RateLimited, result.Failure?.Outcome);
+        Assert.Equal(TimeSpan.FromMilliseconds(2), gate.IntervalFor("predb.me"));
+        Assert.Equal(TimeSpan.FromMilliseconds(1), gate.IntervalFor("mine.example"));
+    }
+
+    /// <remarks>
+    /// The challenge is the last host's, so that is the address the browser is given and the host the
+    /// clearance is kept for. Solved for the first one, the cookie would go to a host it was not issued by.
+    /// </remarks>
+    [Fact]
+    public async Task AChallengeAfterARedirectIsSolvedForTheHostThatPutItUp()
+    {
+        FakeHttp http = new FakeHttp()
+            .Answers(HttpStatusCode.Found, "", ("Location", "https://predb.me/listing"))
+            .Answers(HttpStatusCode.Forbidden, "<html>Just a moment...</html>")
+            .Answers(HttpStatusCode.Found, "", ("Location", "https://predb.me/listing"))
+            .Answers(HttpStatusCode.OK, "the listing");
+        FakeSolver solver = new(new("cookie", "a user agent"));
+        ClearanceStore clearances = new();
+
+        FetchResult result = await Fetch(http, solver, clearances: clearances)
+            .GetAsync(new("https://mine.example/search"), gated: false, CancellationToken.None);
+
+        Assert.Equal("the listing", result.Body);
+        Assert.Equal("cookie", clearances.For("predb.me")?.Cookie);
+        Assert.Null(clearances.For("mine.example"));
+    }
+
+    /// <remarks>
+    /// The cookie header and whatever the address carries would go over the wire in the clear. The client
+    /// never followed such a redirect by itself, and the fetch does not start to.
+    /// </remarks>
+    [Fact]
+    public async Task ARedirectFromHttpsToPlainHttpIsNotFollowed()
+    {
+        FakeHttp http = new FakeHttp()
+            .Answers(HttpStatusCode.Found, "", ("Location", "http://mine.example/listing"));
+
+        FetchResult result = await Fetch(http)
+            .GetAsync(new("https://mine.example/search"), gated: false, CancellationToken.None);
+
+        Assert.Equal(FetchOutcome.Refused, result.Failure?.Outcome);
+        Assert.Single(http.Attempts);
+    }
+
+    /// <remarks>
+    /// A signed form belongs to the page and the session it was signed for. Sent on to another address it is
+    /// another request, so it is not sent on.
+    /// </remarks>
+    [Fact]
+    public async Task APostAnsweredWithARedirectAnswersNothingAndIsSentOnce()
+    {
+        FakeHttp http = new FakeHttp()
+            .Answers(HttpStatusCode.Found, "", ("Location", "https://predb.me/listing"));
+
+        string? answered = await Fetch(http)
+            .PostAsync(new("https://extranet.torrentbay.st/ajax/getSearchMagnet.php"), "a=1", CancellationToken.None);
+
+        Assert.Null(answered);
+        Assert.Single(http.Attempts);
+    }
+
+    /// <remarks>
+    /// The browser keeps a profile, and a profile keeps its history: an owner's indexer address with its key
+    /// in it must not be written there.
+    /// </remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAddressThatCarriesAKeyIsNeverOpenedInABrowser(bool gated)
+    {
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.Forbidden, "<html>Just a moment...</html>");
+        FakeSolver solver = new(clearance: null);
+        FakePages pages = new("<rss></rss>");
+
+        FetchResult result = await Fetch(http, solver, pages)
+            .GetAsync(new("https://mine.example/api?q=Silo&apikey=hunter2"), gated, CancellationToken.None);
+
+        Assert.Equal(0, solver.Solves);
+        Assert.Empty(pages.Asked);
+        Assert.Equal(FetchOutcome.Challenged, result.Failure?.Outcome);
+        Assert.Equal(
+            "mine.example answered with a challenge, and its address carries a key, so it is not opened in a browser.",
+            result.Failure!.Reason);
+        Assert.DoesNotContain("hunter2", result.Failure.ToString(), StringComparison.Ordinal);
+
+        // The same address with no key in it is solved and read as before.
+        FakeHttp plain = new FakeHttp().Answers(HttpStatusCode.Forbidden, "<html>Just a moment...</html>");
+
+        FetchResult read = await Fetch(plain, solver, pages)
+            .GetAsync(new("https://mine.example/api?q=Silo"), gated, CancellationToken.None);
+
+        Assert.Equal(1, solver.Solves);
+        Assert.Single(pages.Asked);
+        Assert.Equal("<rss></rss>", read.Body);
+    }
+
+    /// <summary>So many redirects in a row, each to the next page of the same host.</summary>
+    private static FakeHttp Redirecting(int times)
+    {
+        FakeHttp http = new();
+
+        for (int at = 1; at <= times; at++)
+        {
+            http.Answers(HttpStatusCode.Found, "", ("Location", $"/{at}"));
+        }
+
+        return http;
+    }
+
+    private static readonly SourceDefinition[] TwoCookies =
+    [
+        new("First", "site", "https://mine.example/{query}") { Cookie = "first=1" },
+        new("Second", "site", "https://predb.me/{query}") { Cookie = "second=2" },
+    ];
+
     private static readonly SourceDefinition[] CookieSources =
     [
         new("TorrentGalaxy", "site", "https://torrentgalaxy.one/get-posts/keywords:{query}/") { Cookie = "tgok=1" },

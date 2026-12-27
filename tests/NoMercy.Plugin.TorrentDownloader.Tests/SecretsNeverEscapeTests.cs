@@ -1,6 +1,7 @@
 using NoMercy.Plugin.TorrentDownloader.Configuration;
 using NoMercy.Plugin.TorrentDownloader.Core.Activity;
 using NoMercy.Plugin.TorrentDownloader.Core.Sources;
+using NoMercy.Plugin.TorrentDownloader.Hosting;
 using NoMercy.Plugin.TorrentDownloader.Tests.TestSupport;
 using NoMercy.Plugin.TorrentDownloader.Views;
 using NoMercy.PluginSdk.Abstractions;
@@ -129,6 +130,33 @@ public class SecretsNeverEscapeTests
             // And it still says which site and what went wrong, or the
             // redaction has cost the owner the only thing the message was for.
             Assert.Contains("example", said, StringComparison.Ordinal);
+        }
+    }
+
+    /// <remarks>
+    /// The browser keeps a profile on disk with its history in it, which is one more place a key must not
+    /// reach. A challenged address that carries one is not handed to it.
+    /// </remarks>
+    [Fact]
+    public async Task ASecretInAChallengedAddressNeverReachesTheBrowser()
+    {
+        foreach (string secret in Secrets)
+        {
+            FakeHttp http = new FakeHttp().Answers(System.Net.HttpStatusCode.Forbidden, "<html>Just a moment...</html>");
+            FakeGrants grants = new();
+            grants.Grant("indexer.example");
+            FakeSolver solver = new(clearance: null);
+            FakePages pages = new("<rss></rss>");
+            ChallengeAwareFetch fetch = new(http.Client(), new(TimeProvider.System), grants, new(), solver, pages);
+
+            FetchResult result = await fetch.GetAsync(
+                new($"https://indexer.example/api?apikey={secret}&q=silo"),
+                gated: false,
+                CancellationToken.None);
+
+            Assert.Equal(0, solver.Solves);
+            Assert.Empty(pages.Asked);
+            Assert.DoesNotContain(secret, result.Failure!.ToString(), StringComparison.OrdinalIgnoreCase);
         }
     }
 
