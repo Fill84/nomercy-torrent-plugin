@@ -84,19 +84,53 @@ had given 28 in November before that day.
   made, not after it. (1) A solve that failed is journalled and counted as not cleared, with its reason
   (`BrowserSolver.WhyUnsolved`, `docs/10-known-failures.md` G7). (2) `RarestFirstTests` was not a race in
   the client: the test left the peer it played to the garbage collector, which closed its socket; the
-  test now holds both peers to its end and collects on purpose in the middle (H4). No version is set and
-  nothing is tagged: these go out with whatever version is next needed.
-- **Known, and not done** — to be closed or decided with the owner before any next version is tagged.
-  From the tests: `AbandonedRequestTests` plays quiet peers it then lets go of in the same way; with every
-  loopback pair held to the end of the tests it hung once in a full run under load (and passed otherwise),
-  so either its quiet peers ask again for what was given back — nothing in `Turn` passes over a peer that
-  let its requests rot — or the load alone outran its one-second patience. The holding was taken out again
-  for the tests it was not proven for. From the security read of 27 December: a page's `Cookie` header set by hand would follow a redirect to
-  another host; the plugin's browser stays up, with its control port open on the loopback address, until
-  the run ends rather than closing when idle; the control channel has no limit on the size of one message;
-  an owner's own indexer whose address carries a key would have that address in the browser's history if
-  it ever answered with a challenge; a title with a malformed character reference (`&#xD800;`) loses that
-  source's whole answer.
+  test now holds both peers to its end and collects on purpose in the middle (H4). They went out with 0.8.8 (`S18-07`).
+- **`S18-07`, everything that was known, closed, and then 0.8.8** (27 December 2026, on the owner's word:
+  "doe maar v0.8.8 uitbrengen als alles serieus is opgelost"). Nothing is carried over to a later version.
+  - **The client** (`docs/10-known-failures.md` F5, F6): a peer that let a request rot is asked for one
+    piece in a patience, and for a pipeline again once it sends a block or unchokes
+    (`TorrentSession._quiet`). Before: three silent peers were each asked for 24 pieces in six seconds. A
+    choke gives the peer's pieces back at once. `AbandonedRequestTests` holds the peers it plays.
+  - **The browser** (D6, D7, `docs/07-solver.md`): closed after 60 idle seconds and started again by the
+    next page; one control message is at most 32 MB; the control channel's address is confirmed by the line
+    the browser prints (Chrome, Brave) or its own answer on the asked port (Edge prints none); the disk
+    cache is capped at 50 MB; a browser that goes away mid-solve is a failed solve with a reason and not a
+    throw.
+  - **The fetch** (C10, `docs/05-sources.md` points 8 to 10): the fetch follows redirects itself, each hop
+    with its own host's grant, gate, cookie and clearance; an address that carries a key is never opened in
+    a browser; a user name and password are left out of every address and every log line (G8).
+  - **An own indexer's API key** (C12): stored and never used until now. `{apikey}` in the address is
+    carried as a stand-in and the fetch writes the key into the request only, and only to that indexer's
+    own host (`Hosting/IndexerKeys.cs`).
+  - **Two reads before the version was set**, one for security and one for logic, each followed by a
+    second read of the repairs. They found, and this version carries the repair of: the first form of the
+    quiet rule leaving an honest peer out for good after a choke or a lost request (F6); a key that would
+    have been written into a request to any host whose address carried its stand-in; a key a site repeats
+    in a link reaching the journal; a password with a quote or an at sign in it staying in a log line.
+  - **The readers** (C11): a reference that names no character is left as written; a title encoded twice
+    is decoded twice. SceneSource is modelled in the tests as the list of posts it is read as.
+  - **Measured with the shipped code that day:** Chrome 159 (TorrentBay, PreDB's feed, idle close after 70
+    seconds, a second browser for the next page), Brave 159 and Edge 159 (TorrentBay, 1337x, EZTV, PreDB's
+    feed): nothing wrong in any. The eleven plain addresses of the catalogue through the plugin's own fetch
+    and readers: all answered, none redirects. 1,837 tests, format clean, the client's tests thirty times.
+- **Decided, and not faults.** A key typed into the path of an address itself cannot be told from the rest
+  of the path: a key belongs in the secret store with `{apikey}`. Inside the browser a page follows its
+  own redirects. A redirect on the same host waits for that host's gate. A source that redirects to a host
+  `plugin.json` does not name fails and names the host. For Edge the control channel is confirmed by its
+  own answer only. Linux and macOS are not measured. The taskbar shows a button while the browser runs.
+  TorrentGalaxy's cookie page does not sit the indexer out (`docs/specs/run.md`). A private tracker's
+  stored passkey is used to keep it out of the log, and for nothing else: a private torrent carries its
+  own announce address. Not yet seen on beast-unit: a grab from a source behind a challenge, because the
+  two episodes it searches for have no release anywhere.
+- **Films, asked on 27 December 2026** (Stoney, through the owner): add a film that has no file yet and
+  have the plugin fetch the right release, exactly as for a show or an anime. Read on media-server `dev`
+  (`38dd60dbd`, contract 12.15) that day: a film can be added without a file (`POST /movie/{id}/add`),
+  `IPluginLibraryQuery.GetMoviesAsync` returns it with `HasFile` false, its id and its folder, and
+  `IPluginEncoder.EncodeAsync` takes a film's id. Two things an episode has are missing for a film: a
+  release date (only the year) and the files held against it. Filed as
+  NoMercy-Entertainment/nomercy-media-server#761. **Nothing of films is built in this plugin yet**:
+  `LibraryKind` still says films are out of scope. It is a feature of its own, to be designed with the
+  owner, and it can start on the contract as it is.
 
 **16 October 2026: `S17` — the plugin finished, on the owner's word that day.** `SPRINTS.md` § S17.
 Media-server #599 and #600 are closed, so `S15-04` is unblocked. `S17-02` is done and

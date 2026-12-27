@@ -4053,6 +4053,25 @@ is an `UnreadableAnswerException` with a sentence; TorrentDownloads is gated. Fi
 approves one browser file (on beast-unit: Brave). **Done when** a run on beast-unit clears a challenge in
 the plugin's own browser and a source behind one gives rows.
 
+## S18-07 · Everything known closed, then 0.8.8
+
+**The owner's rule, 27 December 2026:** every known issue is fixed before a release is made, not after
+it. 0.8.6 and 0.8.7 each went out with points left open; this card closes all of them in one version.
+
+**As done** (27 December 2026): a quiet peer is asked for one piece at a time and a choke gives its pieces
+back (`TorrentSession`, F5, F6); the browser is
+closed when idle, its message size and disk cache are bounded and its control channel is confirmed (D6); a
+browser that goes away mid-solve is a failed solve (D7); the fetch follows redirects itself, host by host
+(C10); a keyed address stays out of the browser; a user name and password stay out of addresses and log
+lines (G8); an own indexer's stored API key is written into the request and nothing else, and only to
+that indexer's own host (C12, `Hosting/IndexerKeys.cs`); a bad character reference no longer costs a source
+its answer (C11). Each has its tests, named in `docs/10-known-failures.md`. The changes were read twice
+before the version was set, for security and for logic, and what the reads found is in it.
+
+**Done when** the whole suite passes, the shipped code clears challenges in Chrome, Brave and Edge, the
+plain addresses of the catalogue answer through the plugin's own fetch, 0.8.8 is installed on beast-unit
+through the catalogue page with nothing to approve, and a run there shows no new refusal.
+
 ## What is not this repository's, and is written down so it is not looked for here again
 
 None of these has a fix that belongs in this plugin.
