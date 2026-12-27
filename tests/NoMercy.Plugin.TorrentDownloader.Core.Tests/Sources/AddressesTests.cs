@@ -65,6 +65,24 @@ public class AddressesTests
     }
 
     /// <remarks>
+    /// An address may carry a user name and a password in front of its host. Both go, and the host and
+    /// everything after it stay.
+    /// </remarks>
+    [Theory]
+    [InlineData("https://someone:hunter2@x.example/api?q=silo", "https://x.example/api?q=silo")]
+    [InlineData("https://someone:hunter2@x.example:8443/api", "https://x.example:8443/api")]
+    [InlineData("https://someone@x.example/api?apikey=hunter2", "https://x.example/api?apikey=***")]
+    public void AUserNameAndPasswordInAnAddressAreLeftOut(string address, string said)
+    {
+        Assert.Equal(said, Addresses.Redact(new(address)));
+
+        string failure = FetchFailure.For(FetchOutcome.Refused, new(address), "x.example answered 401.").ToString();
+
+        Assert.DoesNotContain("someone", failure, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", failure, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
     /// Not being able to read an address is not a reason to publish it.
     /// </remarks>
     [Fact]

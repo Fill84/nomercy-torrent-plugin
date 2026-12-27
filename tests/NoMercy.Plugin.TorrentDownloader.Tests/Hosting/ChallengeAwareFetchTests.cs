@@ -801,6 +801,26 @@ public class ChallengeAwareFetchTests
         Assert.Equal("<rss></rss>", read.Body);
     }
 
+    /// <remarks>A password in front of the host is as much a key as one in the query.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAddressWithAPasswordInItIsNeverOpenedInABrowser(bool gated)
+    {
+        FakeHttp http = new FakeHttp().Answers(HttpStatusCode.Forbidden, "<html>Just a moment...</html>");
+        FakeSolver solver = new(clearance: null);
+        FakePages pages = new("<rss></rss>");
+
+        FetchResult result = await Fetch(http, solver, pages)
+            .GetAsync(new("https://someone:hunter2@mine.example/api?q=Silo"), gated, CancellationToken.None);
+
+        Assert.Equal(0, solver.Solves);
+        Assert.Empty(pages.Asked);
+        Assert.Equal(FetchOutcome.Challenged, result.Failure?.Outcome);
+        Assert.DoesNotContain("someone", result.Failure!.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", result.Failure.ToString(), StringComparison.Ordinal);
+    }
+
     /// <summary>So many redirects in a row, each to the next page of the same host.</summary>
     private static FakeHttp Redirecting(int times)
     {
