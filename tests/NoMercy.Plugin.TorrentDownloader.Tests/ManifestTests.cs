@@ -203,6 +203,19 @@ public class ManifestTests
     }
 
     /// <remarks>
+    /// The plugin starts its own Chrome through <c>IPluginContext.Process</c>, which refuses a manifest
+    /// that does not name <c>process.spawn</c>. Without the line no challenge clears.
+    /// </remarks>
+    [Fact]
+    public void TheManifestNamesTheCapabilityThatStartsAChrome()
+    {
+        Assert.Contains(
+            PluginCapabilityNames.ProcessSpawn,
+            Manifest().Capabilities?.Hooks ?? [],
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <remarks>
     /// The host's page aborts every request to a host outside the manifest's
     /// <c>network.hosts</c> and the grants (<c>PluginBrowserPage.ConfigureAsync</c>),
     /// and a managed challenge loads its own frame and script from

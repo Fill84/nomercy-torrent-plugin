@@ -1,0 +1,203 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using NoMercy.Plugin.TorrentDownloader.Solver;
+using NoMercy.Plugin.TorrentDownloader.Solver.DevTools;
+using NoMercy.PluginSdk.Abstractions;
+
+namespace NoMercy.Plugin.TorrentDownloader.Tests.TestSupport;
+
+/// <summary>
+/// A Chrome that is not one: the server's process facade that "starts" it, and the answers its control
+/// channel gives. Nothing is started and no socket is opened.
+/// </summary>
+public sealed class FakeChrome : IPluginProcess
+{
+    /// <summary>Every spawn asked for, in order.</summary>
+    public List<(string Binary, IReadOnlyList<string> Arguments)> Spawned { get; } = [];
+
+    public List<FakeHandle> Handles { get; } = [];
+
+    public List<ScriptedSocket> Sockets { get; } = [];
+
+    /// <summary>Every address a control channel was opened to.</summary>
+    public List<Uri> Connected { get; } = [];
+
+    /// <summary>Thrown by the spawn: the server refusing the capability.</summary>
+    public PluginRefusedException? Refuses { get; set; }
+
+    /// <summary>Set, Chrome writes this on stderr and exits before it opens its control channel.</summary>
+    public string? DiesSaying { get; init; }
+
+    /// <summary>Whether <c>Browser.close</c> ends the process, as a healthy Chrome's does.</summary>
+    public bool ExitsOnClose { get; init; } = true;
+
+    /// <summary>Killing and disposing throw, as they may for a process already gone.</summary>
+    public bool FailsToStop { get; init; }
+
+    public string? NavigateError { get; set; }
+
+    /// <summary>The expressions that answer with an evaluate error, as during a navigation.</summary>
+    public bool EvaluateFails { get; set; }
+
+    public string Content { get; set; } = "<html><body><p>a listing</p></body></html>";
+
+    public string ContentType { get; set; } = "text/html";
+
+    public string InPageBody { get; set; } = "[]";
+
+    public List<(string Name, string Value)> Cookies { get; } = [("cf_clearance", "the-token")];
+
+    public IReadOnlyList<IPluginProcessHandle> Running => [.. Handles.Where(handle => !handle.HasExited)];
+
+    /// <summary>Every command sent on every channel, in order.</summary>
+    public IReadOnlyList<JsonElement> Commands => [.. Sockets.SelectMany(socket => socket.Sent)];
+
+    public Task<IPluginProcessHandle> SpawnAsync(
+        string binary,
+        IReadOnlyList<string> arguments,
+        IReadOnlyDictionary<string, string>? environment = null,
+        string? workingDirectory = null,
+        CancellationToken ct = default)
+    {
+        Spawned.Add((binary, arguments));
+
+        if (Refuses is not null)
+        {
+            throw Refuses;
+        }
+
+        FakeHandle handle = new(DiesSaying ?? string.Empty) { FailsToStop = FailsToStop };
+        Handles.Add(handle);
+
+        if (DiesSaying is null)
+        {
+            string profile = arguments.Single(one => one.StartsWith("--user-data-dir=", StringComparison.Ordinal))["--user-data-dir=".Length..];
+            string port = arguments.Single(one => one.StartsWith("--remote-debugging-port=", StringComparison.Ordinal))["--remote-debugging-port=".Length..];
+
+            Directory.CreateDirectory(profile);
+            File.WriteAllText(Path.Combine(profile, "DevToolsActivePort"), $"{port}\n/devtools/browser/the-browser");
+        }
+        else
+        {
+            handle.Exit(1);
+        }
+
+        return Task.FromResult<IPluginProcessHandle>(handle);
+    }
+
+    public Task<IDevToolsSocket> ConnectAsync(Uri address, CancellationToken ct)
+    {
+        Connected.Add(address);
+
+        ScriptedSocket socket = new();
+        socket.OnSent = command => Answer(socket, command);
+        Sockets.Add(socket);
+
+        return Task.FromResult<IDevToolsSocket>(socket);
+    }
+
+    private void Answer(ScriptedSocket socket, JsonElement command)
+    {
+        int id = command.GetProperty("id").GetInt32();
+        string method = command.GetProperty("method").GetString()!;
+
+        if (method == "Runtime.evaluate" && EvaluateFails)
+        {
+            socket.Push($$$"""{"id":{{{id}}},"error":{"code":-32000,"message":"Execution context was destroyed."}}""");
+
+            return;
+        }
+
+        JsonObject result = method switch
+        {
+            "Target.createTarget" => new() { ["targetId"] = $"target-{id}" },
+            "Target.attachToTarget" => new() { ["sessionId"] = $"session-{id}" },
+            "Page.navigate" => NavigateError is null
+                ? new() { ["frameId"] = "frame" }
+                : new() { ["frameId"] = "frame", ["errorText"] = NavigateError },
+            "Runtime.evaluate" => new() { ["result"] = new JsonObject { ["value"] = Value(command.GetProperty("params").GetProperty("expression").GetString()!) } },
+            "Network.getCookies" => new()
+            {
+                ["cookies"] = new JsonArray([.. Cookies.Select(cookie => (JsonNode)new JsonObject { ["name"] = cookie.Name, ["value"] = cookie.Value })]),
+            },
+            _ => new(),
+        };
+
+        socket.Push(new JsonObject { ["id"] = id, ["result"] = result }.ToJsonString());
+
+        if (method == "Browser.close" && ExitsOnClose)
+        {
+            Handles[^1].Exit(0);
+            socket.Close();
+        }
+    }
+
+    private JsonNode? Value(string expression)
+    {
+        return expression switch
+        {
+            OwnChromeTabs.ReadyExpression or OwnChromeTabs.LoadedExpression => JsonValue.Create(true),
+            OwnChromeTabs.ContentExpression => JsonValue.Create(Content),
+            OwnChromeTabs.ContentTypeExpression => JsonValue.Create(ContentType),
+            OwnChromeTabs.UserAgentExpression => JsonValue.Create("Mozilla/5.0 (the own Chrome)"),
+            OwnChromeTabs.AddressExpression => JsonValue.Create("https://www.1337x.to/here"),
+            _ => JsonValue.Create(InPageBody),
+        };
+    }
+}
+
+/// <summary>The process as the server hands it over: it can exit, be killed and be disposed.</summary>
+public sealed class FakeHandle(string stderr) : IPluginProcessHandle
+{
+    private readonly TaskCompletionSource<int> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public bool FailsToStop { get; init; }
+
+    public bool Killed { get; private set; }
+
+    public bool Disposed { get; private set; }
+
+    public int Id => 4321;
+
+    public bool HasExited => _exit.Task.IsCompleted;
+
+    public int ExitCode => _exit.Task.Result;
+
+    public TextReader StandardOutput { get; } = new StringReader(string.Empty);
+
+    public TextReader StandardError { get; } = new StringReader(stderr);
+
+    public void Exit(int code)
+    {
+        _exit.TrySetResult(code);
+    }
+
+    public Task<int> WaitForExitAsync(CancellationToken ct = default)
+    {
+        return _exit.Task.WaitAsync(ct);
+    }
+
+    public void Kill()
+    {
+        Killed = true;
+
+        if (FailsToStop)
+        {
+            throw new InvalidOperationException("Access is denied.");
+        }
+
+        Exit(-1);
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Disposed = true;
+
+        if (FailsToStop)
+        {
+            throw new InvalidOperationException("Access is denied.");
+        }
+
+        return ValueTask.CompletedTask;
+    }
+}

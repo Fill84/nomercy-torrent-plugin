@@ -16,6 +16,20 @@ public sealed class FakeGrants : IPluginGrants
         _granted.Add(host);
     }
 
+    private readonly Dictionary<string, List<string>> _held = new(StringComparer.Ordinal);
+
+    /// <summary>The owner has already said yes to this value of this kind, and to it under no other kind.</summary>
+    public void Hold(string kind, string value)
+    {
+        if (!_held.TryGetValue(kind, out List<string>? values))
+        {
+            values = [];
+            _held[kind] = values;
+        }
+
+        values.Add(value);
+    }
+
     public Task<bool> HasAsync(string kind, string scope, CancellationToken ct = default)
     {
         return Task.FromResult(_granted.Contains(scope));
@@ -23,7 +37,7 @@ public sealed class FakeGrants : IPluginGrants
 
     public Task<IReadOnlyList<string>> GetAsync(string kind, CancellationToken ct = default)
     {
-        return Task.FromResult<IReadOnlyList<string>>([.. _granted]);
+        return Task.FromResult<IReadOnlyList<string>>([.. _granted, .. _held.GetValueOrDefault(kind) ?? []]);
     }
 
     public Task RequestAsync(string kind, string scope, string reason, CancellationToken ct = default)

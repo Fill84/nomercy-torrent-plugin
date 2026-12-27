@@ -60,7 +60,8 @@ public sealed class Chain : IAsyncDisposable
         HttpMessageHandler? handler = null,
         ITorrentEngine? engine = null,
         ISourceLedger? ledger = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        ChromeLocations? chromes = null)
     {
         _context = context;
 

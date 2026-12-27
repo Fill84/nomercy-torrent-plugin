@@ -55,6 +55,12 @@ public sealed class FakePluginContext : IPluginContext
     public IPluginBrowser Browser => Hidden
         ?? throw new PluginRefusedException(PluginRefusalMessages.FacadeNotOnThisHost(PluginId.ToString(), "IPluginContext.Browser"));
 
+    /// <summary>The server's process facade, or none: a server that wired none refuses it by name.</summary>
+    public FakeChrome? Processes { get; init; }
+
+    public IPluginProcess Process => Processes
+        ?? throw new PluginRefusedException(PluginRefusalMessages.FacadeNotOnThisHost(PluginId.ToString(), "IPluginContext.Process"));
+
     public FakeLibraryQuery? Shelves { get; init; }
 
     public IPluginLibraryQuery Library => Shelves ?? throw NotProvided(nameof(Library));

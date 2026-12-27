@@ -32,7 +32,8 @@ public sealed record SourceReport(
 /// </summary>
 /// <param name="Why">The sentence the owner is told, from <c>HostTabs.Off</c>: the host's reason, then what it costs.</param>
 /// <param name="Sources">The sources behind a challenge, which are the ones that are off.</param>
-public sealed record BrowserOff(string Why, IReadOnlyCollection<string> Sources);
+/// <param name="Off">Whether those sources are off. False is a notice: the owner has something to do, and another browser is tried meanwhile.</param>
+public sealed record BrowserOff(string Why, IReadOnlyCollection<string> Sources, bool Off = true);
 
 /// <summary>
 /// Every source, and what it last answered.

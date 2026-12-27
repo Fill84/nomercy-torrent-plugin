@@ -103,6 +103,9 @@ public sealed class TorrentDownloaderPlugin : IPlugin, IScheduledTaskPlugin, IUi
     /// </remarks>
     public HttpMessageHandler? Network { get; init; }
 
+    /// <summary>Where a Chrome is looked for. A test says where; nothing on a server sets it.</summary>
+    public ChromeLocations? Chromes { get; init; }
+
     /// <summary>
     /// What the overview is being narrowed to, or null for every show.
     /// </summary>
