@@ -186,7 +186,7 @@ internal sealed class OwnChrome(
                 throw;
             }
 
-            logger.LogDebug("Started a Chrome of the plugin's own, process {Id}.", handle.Id);
+            logger.LogDebug("Started a browser of the plugin's own, process {Id}.", handle.Id);
 
             return new(handle, client);
         }
