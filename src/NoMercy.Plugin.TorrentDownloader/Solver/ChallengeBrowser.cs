@@ -20,10 +20,16 @@ public sealed class ChallengeBrowser(HostTabs server, OwnChromeTabs own, ChromeG
     private ChromeState _state = new(ChromeStanding.Unavailable);
 
     /// <summary>What the owner is told when a Chrome waits for their yes.</summary>
-    public static string Approve(string path)
+    /// <param name="path">The file to approve.</param>
+    /// <param name="oldCopy">Whether that file is the plugin's own download, which gets one sentence more.</param>
+    public static string Approve(string path, bool oldCopy = false)
     {
-        return "The sources behind a challenge are read in a Chrome this plugin starts out of sight. "
-               + $"Approve it on the plugin's page in the server's dashboard: {path}.";
+        string asked = "The sources behind a challenge are read in a Chrome this plugin starts out of sight. "
+                       + $"Approve it on the plugin's page in the server's dashboard: {path}.";
+
+        return oldCopy
+            ? $"{asked} It is an old copy that gets no updates; a Google Chrome installed on the server is the better choice."
+            : asked;
     }
 
     /// <summary>
@@ -43,8 +49,12 @@ public sealed class ChallengeBrowser(HostTabs server, OwnChromeTabs own, ChromeG
             ChromeStanding.Usable when refusal is not null => new(
                 $"{refusal.TrimEnd('.')}, {(off ? HostTabs.Consequence : "so the server's browser is used instead.")}",
                 off),
+            ChromeStanding.Usable when state.StartedInstead is string old => new(
+                $"The server still starts the old copy at {old}, which gets no updates. Take back its approval on "
+                + $"the plugin's page in the server's dashboard, and {state.Path} is started instead.",
+                false),
             ChromeStanding.Usable => new(null, false),
-            ChromeStanding.AwaitingApproval => new(Approve(state.Path!), off),
+            ChromeStanding.AwaitingApproval => new(Approve(state.Path!, state.OldCopy), off),
             ChromeStanding.NotFound when off => new(NoChrome, true),
             _ => new(serverWhy, off),
         };

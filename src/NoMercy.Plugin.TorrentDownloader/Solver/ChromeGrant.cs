@@ -9,7 +9,7 @@ namespace NoMercy.Plugin.TorrentDownloader.Solver;
 public sealed record ChromeLocations(Func<string, IEnumerable<string>> Candidates, bool CanShowAWindow)
 {
     /// <summary>The folder under the data folder where the plugin's own download of before October 2026 sits.</summary>
-    private const string Downloaded = "browser";
+    internal const string Downloaded = "browser";
 
     /// <summary>The places a Chrome is installed on this machine's system.</summary>
     /// <remarks>
@@ -89,7 +89,13 @@ public enum ChromeStanding
 /// <summary>The standing, and the Chrome it is about.</summary>
 /// <param name="Standing">How it stands.</param>
 /// <param name="Path">The granted Chrome, or the one waiting for a yes; null otherwise.</param>
-public sealed record ChromeState(ChromeStanding Standing, string? Path = null);
+/// <param name="OldCopy">Whether <paramref name="Path"/> is the plugin's own download of before October 2026.</param>
+/// <param name="StartedInstead">The old copy the server starts although <paramref name="Path"/> is granted too.</param>
+public sealed record ChromeState(
+    ChromeStanding Standing,
+    string? Path = null,
+    bool OldCopy = false,
+    string? StartedInstead = null);
 
 /// <summary>
 /// Finds a Chrome and asks the owner for it.
@@ -127,24 +133,40 @@ public sealed class ChromeGrant(
             return new(ChromeStanding.Unavailable);
         }
 
-        string? granted = (await HeldAsync(ct)).FirstOrDefault(IsAChromeOnDisk);
+        string[] held = [.. (await HeldAsync(ct)).Where(File.Exists)];
+
+        // Installed before the old copy, and otherwise in the order given: the order is stable.
+        string? granted = held.Where(IsAChrome).OrderBy(IsOldCopy).FirstOrDefault();
 
         if (granted is not null)
         {
-            return new(ChromeStanding.Usable, granted);
+            string started = StartedFor(held, granted);
+
+            return new(ChromeStanding.Usable, granted, IsOldCopy(granted), started == granted ? null : started);
         }
 
-        return _locations.Candidates(dataFolder).FirstOrDefault(File.Exists) is string found
-            ? new(ChromeStanding.AwaitingApproval, found)
+        return _locations.Candidates(dataFolder).Where(File.Exists).OrderBy(IsOldCopy).FirstOrDefault() is string found
+            ? new(ChromeStanding.AwaitingApproval, found, IsOldCopy(found))
             : new(ChromeStanding.NotFound);
     }
 
-    /// <summary>The same look, and the owner is asked for a Chrome that waits for a yes.</summary>
+    /// <summary>
+    /// The same look, and the owner is asked for a Chrome that waits for a yes: the one found, or an
+    /// installed one while only the old copy is granted.
+    /// </summary>
     public async Task<ChromeState> AskAsync(CancellationToken ct)
     {
         ChromeState state = await LookAsync(ct);
 
-        if (state is not { Standing: ChromeStanding.AwaitingApproval, Path: string found } || !FirstTime(found))
+        string? found = state switch
+        {
+            { Standing: ChromeStanding.AwaitingApproval } => state.Path,
+            { Standing: ChromeStanding.Usable, OldCopy: true } =>
+                _locations.Candidates(dataFolder).FirstOrDefault(path => File.Exists(path) && !IsOldCopy(path)),
+            _ => null,
+        };
+
+        if (found is null || !FirstTime(found))
         {
             return state;
         }
@@ -165,9 +187,32 @@ public sealed class ChromeGrant(
         return state;
     }
 
-    private static bool IsAChromeOnDisk(string path)
+    private static bool IsAChrome(string path)
     {
-        return Names.Contains(Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase) && File.Exists(path);
+        return Names.Contains(Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The file the server starts when it is asked for <paramref name="chosen"/> by name: the first one
+    /// approved under that name, which need not be the one chosen.
+    /// </summary>
+    private static string StartedFor(IEnumerable<string> held, string chosen)
+    {
+        string name = Path.GetFileNameWithoutExtension(chosen);
+
+        return held.First(path =>
+            string.Equals(Path.GetFileNameWithoutExtension(path), name, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Whether this is the plugin's own download, which gets no updates.</summary>
+    private bool IsOldCopy(string path)
+    {
+        string copies = Path.Combine(Path.GetFullPath(dataFolder), ChromeLocations.Downloaded) + Path.DirectorySeparatorChar;
+
+        return Path.GetFullPath(path).StartsWith(
+            copies,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
     private bool FirstTime(string path)

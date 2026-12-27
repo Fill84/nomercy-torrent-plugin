@@ -44,7 +44,11 @@ internal sealed class OwnChrome(
     private static readonly TimeSpan AskTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>For the loopback address only, so past any proxy the machine names.</summary>
-    private readonly HttpClient _asking = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = AskTimeout };
+    /// <remarks>No redirect is followed: the answer is the port's own or there is none.</remarks>
+    private readonly HttpClient _asking = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+    {
+        Timeout = AskTimeout,
+    };
 
     private readonly SemaphoreSlim _turn = new(1, 1);
     private Started? _running;
@@ -169,15 +173,45 @@ internal sealed class OwnChrome(
             Uri address = await AddressAsync(handle, port, errors, lastWords, ct);
             IDevToolsSocket socket = await connect(address, ct).WaitAsync(startTimeout, time, ct);
 
+            DevToolsClient client = new(socket, time);
+
+            try
+            {
+                await DenyDownloadsAsync(client, ct);
+            }
+            catch
+            {
+                await client.DisposeAsync();
+
+                throw;
+            }
+
             logger.LogDebug("Started a Chrome of the plugin's own, process {Id}.", handle.Id);
 
-            return new(handle, new(socket, time));
+            return new(handle, client);
         }
         catch
         {
             await LetGoAsync(handle);
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Told before any page is opened that nothing is downloaded: a window nobody sees must not drop a file
+    /// into the server user's Downloads folder.
+    /// </summary>
+    /// <remarks>A Chrome that will not take the rule still solves, so its error is not the run's.</remarks>
+    private async Task DenyDownloadsAsync(DevToolsClient client, CancellationToken ct)
+    {
+        try
+        {
+            await client.SendAsync("Browser.setDownloadBehavior", new() { ["behavior"] = "deny" }, null, ct);
+        }
+        catch (DevToolsException refused)
+        {
+            logger.LogDebug("Chrome would not be told to download nothing: {Reason}", refused.Message);
         }
     }
 
@@ -194,11 +228,15 @@ internal sealed class OwnChrome(
         {
             if (await (ask ?? AskChromeAsync)(port, ct).WaitAsync(startTimeout, time, ct) is Uri address)
             {
-                // What answers is then spoken to and told where to go, so it has to be on this machine.
-                return address.IsLoopback
+                // What answers is then spoken to and told where to go, so it is exactly what was asked: this
+                // machine, on that port. Compared as written, since a name or another spelling is not it.
+                string expected = $"ws://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}/";
+
+                return address.OriginalString.StartsWith(expected, StringComparison.Ordinal)
                     ? address
                     : throw new InvalidOperationException(
-                        $"Chrome's control channel was said to be on {address.Host}, which is not this machine.");
+                        $"Chrome's control channel was said to be at {address.OriginalString} and not at {expected}, "
+                        + "so it is not used.");
             }
 
             if (handle.HasExited)

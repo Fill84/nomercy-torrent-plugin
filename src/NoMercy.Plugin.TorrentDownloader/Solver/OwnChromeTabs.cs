@@ -250,7 +250,11 @@ internal sealed class OwnChromeTab(
         return await TextAsync($"fetch({address}, {{ credentials: 'include' }}).then(r => r.text())", ct);
     }
 
-    /// <remarks>Asked of the network and not of the document: <c>cf_clearance</c> is HttpOnly.</remarks>
+    /// <remarks>
+    /// Asked of the network and not of the document: <c>cf_clearance</c> is HttpOnly. A page that was
+    /// redirected to another host gives nothing: that host's clearance, which the kept profile may hold,
+    /// would be kept and sent under the name of the one that was asked.
+    /// </remarks>
     public async Task<string?> CookieAsync(string name, CancellationToken ct)
     {
         if (_client is null || _address is null)
@@ -259,6 +263,14 @@ internal sealed class OwnChromeTab(
         }
 
         string at = await TextAsync(OwnChromeTabs.AddressExpression, ct) is { Length: > 0 } now ? now : _address.AbsoluteUri;
+
+        if (!Uri.TryCreate(at, UriKind.Absolute, out Uri? here)
+            || !string.Equals(here.Host, _address.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogDebug("{Host} sent the page elsewhere, so no cookie is read for it.", _address.Host);
+
+            return null;
+        }
 
         JsonElement answer = await _client.SendAsync("Network.getCookies", new() { ["urls"] = new JsonArray(at) }, _session, ct);
 

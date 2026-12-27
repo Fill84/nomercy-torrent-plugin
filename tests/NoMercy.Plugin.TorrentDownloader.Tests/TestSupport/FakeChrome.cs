@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using NoMercy.Plugin.TorrentDownloader.Solver;
@@ -31,8 +32,17 @@ public sealed class FakeChrome : IPluginProcess
     /// <summary>It runs and never answers.</summary>
     public bool NeverAnswers { get; init; }
 
-    /// <summary>The address it answers instead of its own.</summary>
-    public Uri? AnswersWith { get; init; }
+    /// <summary>The address it answers instead of its own, given the port it was asked on.</summary>
+    public Func<int, string>? AnswersWith { get; init; }
+
+    /// <summary>Run at the spawn with the debugging port, for a test that listens on it.</summary>
+    public Action<int>? Listens { get; init; }
+
+    /// <summary>Where the page says it is.</summary>
+    public string Address { get; set; } = "https://www.1337x.to/here";
+
+    /// <summary>Chrome answers the rule against downloads with an error.</summary>
+    public bool RefusesDownloadRule { get; init; }
 
     /// <summary>Thrown by the spawn: the server refusing the capability.</summary>
     public PluginRefusedException? Refuses { get; set; }
@@ -81,6 +91,10 @@ public sealed class FakeChrome : IPluginProcess
         FakeHandle handle = new(DiesSaying ?? string.Empty) { FailsToStop = FailsToStop };
         Handles.Add(handle);
 
+        Listens?.Invoke(int.Parse(
+            arguments.Single(one => one.StartsWith("--remote-debugging-port=", StringComparison.Ordinal))["--remote-debugging-port=".Length..],
+            CultureInfo.InvariantCulture));
+
         if (DiesSaying is not null)
         {
             handle.Exit(1);
@@ -96,7 +110,7 @@ public sealed class FakeChrome : IPluginProcess
 
         Uri? address = DiesSaying is not null || NeverAnswers || Asked.Count <= NotYet
             ? null
-            : AnswersWith ?? new Uri($"ws://127.0.0.1:{port}/devtools/browser/the-browser");
+            : new Uri(AnswersWith?.Invoke(port) ?? $"ws://127.0.0.1:{port}/devtools/browser/the-browser");
 
         return Task.FromResult(address);
     }
@@ -120,6 +134,13 @@ public sealed class FakeChrome : IPluginProcess
         if (method == "Runtime.evaluate" && EvaluateFails)
         {
             socket.Push($$$"""{"id":{{{id}}},"error":{"code":-32000,"message":"Execution context was destroyed."}}""");
+
+            return;
+        }
+
+        if (method == "Browser.setDownloadBehavior" && RefusesDownloadRule)
+        {
+            socket.Push($$$"""{"id":{{{id}}},"error":{"code":-32601,"message":"'Browser.setDownloadBehavior' wasn't found"}}""");
 
             return;
         }
@@ -156,7 +177,7 @@ public sealed class FakeChrome : IPluginProcess
             OwnChromeTabs.ContentExpression => JsonValue.Create(Content),
             OwnChromeTabs.ContentTypeExpression => JsonValue.Create(ContentType),
             OwnChromeTabs.UserAgentExpression => JsonValue.Create("Mozilla/5.0 (the own Chrome)"),
-            OwnChromeTabs.AddressExpression => JsonValue.Create("https://www.1337x.to/here"),
+            OwnChromeTabs.AddressExpression => JsonValue.Create(Address),
             _ => JsonValue.Create(InPageBody),
         };
     }

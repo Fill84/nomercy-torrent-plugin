@@ -108,6 +108,82 @@ public sealed class ChromeGrantTests : IDisposable
         Assert.Empty(grants.Requested);
     }
 
+    /// <remarks>The old download gets no updates and browses sites laden with adverts.</remarks>
+    [Fact]
+    public async Task AnInstalledChromeThatIsGrantedWinsOverThePluginsOldCopy()
+    {
+        string copy = Installed("browser", "old", "chrome");
+        string installed = Installed("installed", "google-chrome");
+        FakeGrants grants = new();
+        grants.Hold(ChromeGrant.Kind, copy);
+        grants.Hold(ChromeGrant.Kind, installed);
+
+        ChromeState state = await Grant(new(), grants, true, installed, copy).AskAsync(CancellationToken.None);
+
+        Assert.Equal(new(ChromeStanding.Usable, installed), state);
+        Assert.Empty(grants.Requested);
+    }
+
+    /// <remarks>
+    /// The server starts the first approved file of a name. Both are <c>chrome.exe</c> on Windows, so an old
+    /// copy approved first is still what runs, and only the owner can take that approval back.
+    /// </remarks>
+    [Fact]
+    public async Task AnOldCopyApprovedFirstUnderTheSameNameIsStillStartedAndTheOwnerIsTold()
+    {
+        string copy = Installed("browser", "old", "chrome.exe");
+        string installed = Installed("installed", "chrome.exe");
+        FakeGrants grants = new();
+        grants.Hold(ChromeGrant.Kind, copy);
+        grants.Hold(ChromeGrant.Kind, installed);
+
+        ChromeState state = await Grant(new(), grants, true, installed, copy).LookAsync(CancellationToken.None);
+
+        Assert.Equal(new(ChromeStanding.Usable, installed, StartedInstead: copy), state);
+        Assert.Equal(
+            new(
+                $"The server still starts the old copy at {copy}, which gets no updates. Take back its approval on "
+                + $"the plugin's page in the server's dashboard, and {installed} is started instead.",
+                false),
+            ChallengeBrowser.Verdict(state, null, null));
+    }
+
+    [Fact]
+    public async Task WhileTheOldCopyIsInUseTheInstalledChromeIsAskedForOnceAndNothingIsSwitchedOff()
+    {
+        string copy = Installed("browser", "old", "chrome.exe");
+        string installed = Installed("installed", "chrome.exe");
+        FakeGrants grants = new();
+        grants.Hold(ChromeGrant.Kind, copy);
+        ChromeGrant grant = Grant(new(), grants, true, copy, installed);
+
+        ChromeState state = await grant.AskAsync(CancellationToken.None);
+        await grant.AskAsync(CancellationToken.None);
+
+        Assert.Equal(new(ChromeStanding.Usable, copy, OldCopy: true), state);
+        Assert.Equal(installed, Assert.Single(grants.Requested).Host);
+        Assert.Equal(new(null, false), ChallengeBrowser.Verdict(state, null, "No browser."));
+    }
+
+    [Fact]
+    public async Task AnInstalledChromeIsAskedForBeforeTheOldCopyAndTheOldCopyIsSaidToBeOld()
+    {
+        string copy = Installed("browser", "old", "chrome.exe");
+        string installed = Installed("installed", "chrome.exe");
+
+        Assert.Equal(
+            new(ChromeStanding.AwaitingApproval, installed),
+            await Grant(new(), new(), true, copy, installed).LookAsync(CancellationToken.None));
+
+        ChromeState alone = await Grant(new(), new(), true, copy).LookAsync(CancellationToken.None);
+
+        Assert.Equal(new(ChromeStanding.AwaitingApproval, copy, OldCopy: true), alone);
+        Assert.EndsWith(
+            $": {copy}. It is an old copy that gets no updates; a Google Chrome installed on the server is the better choice.",
+            ChallengeBrowser.Verdict(alone, null, null).Sentence,
+            StringComparison.Ordinal);
+    }
+
     /// <remarks>The plugin's own download from before October is still on a server that had it.</remarks>
     [Fact]
     public void AChromeUnderThePluginsDataFolderIsACandidate()

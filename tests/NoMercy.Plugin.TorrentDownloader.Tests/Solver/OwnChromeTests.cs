@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using NoMercy.Plugin.TorrentDownloader.Core.Sources;
 using NoMercy.Plugin.TorrentDownloader.Solver;
@@ -20,7 +23,7 @@ public sealed class OwnChromeTests : IDisposable
     private readonly string _folder =
         Path.Combine(Path.GetTempPath(), "nomercy-torrent-tests", Guid.NewGuid().ToString("n"));
 
-    private OwnChromeTabs Tabs(FakeChrome chrome, TimeSpan? stopTimeout = null, TimeSpan? startTimeout = null)
+    private OwnChromeTabs Tabs(FakeChrome chrome, TimeSpan? stopTimeout = null, TimeSpan? startTimeout = null, bool askItself = false)
     {
         string binary = Path.Combine(_folder, "installed", "chrome.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(binary)!);
@@ -32,7 +35,7 @@ public sealed class OwnChromeTests : IDisposable
         ChromeGrant grant = new(() => chrome, () => grants, _folder, new CapturingLogger(), new(_ => [binary], true));
 
         return new(() => chrome, grant, _folder, new CapturingLogger(), connect: chrome.ConnectAsync,
-            startTimeout: startTimeout, stopTimeout: stopTimeout, ask: chrome.AskAsync);
+            startTimeout: startTimeout, stopTimeout: stopTimeout, ask: askItself ? null : chrome.AskAsync);
     }
 
     private static async Task<IBrowserTab> Open(OwnChromeTabs tabs, Uri url)
@@ -137,7 +140,7 @@ public sealed class OwnChromeTests : IDisposable
     [Fact]
     public async Task AControlChannelOnAnotherHostIsRefused()
     {
-        FakeChrome chrome = new() { AnswersWith = new("ws://192.0.2.7:9222/devtools/browser/elsewhere") };
+        FakeChrome chrome = new() { AnswersWith = _ => "ws://192.0.2.7:9222/devtools/browser/elsewhere" };
         await using OwnChromeTabs tabs = Tabs(chrome);
 
         InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -171,11 +174,12 @@ public sealed class OwnChromeTests : IDisposable
 
         List<JsonElement> commands = [.. chrome.Commands];
         Assert.Equal(
-            ["Target.createTarget", "Target.attachToTarget", "Page.navigate", "Runtime.evaluate"],
+            ["Browser.setDownloadBehavior", "Target.createTarget", "Target.attachToTarget", "Page.navigate", "Runtime.evaluate"],
             commands.Select(Method));
+        commands.RemoveAt(0);
         Assert.True(commands[1].GetProperty("params").GetProperty("flatten").GetBoolean());
         Assert.Equal(Listing.AbsoluteUri, commands[2].GetProperty("params").GetProperty("url").GetString());
-        Assert.Equal("session-2", commands[2].GetProperty("sessionId").GetString());
+        Assert.Equal("session-3", commands[2].GetProperty("sessionId").GetString());
         Assert.Equal(OwnChromeTabs.ReadyExpression, commands[3].GetProperty("params").GetProperty("expression").GetString());
     }
 
@@ -333,6 +337,143 @@ public sealed class OwnChromeTests : IDisposable
         // Still sayable after the run, which is when the owner opens the page.
         Assert.NotNull(tabs.LastRefusal);
         Assert.NotNull(await tabs.ForAsync(Elsewhere.Host, CancellationToken.None));
+    }
+
+    /// <remarks>
+    /// A window nobody sees must not drop a file into the server user's Downloads folder, and a feed Chrome
+    /// will not show would be saved there on every run.
+    /// </remarks>
+    [Fact]
+    public async Task EveryStartedChromeIsToldToDownloadNothingBeforeItOpensAPage()
+    {
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing);
+        await Open(tabs, Elsewhere);
+
+        JsonElement rule = Assert.Single(chrome.Commands, one => Method(one) == "Browser.setDownloadBehavior");
+
+        Assert.Equal("deny", rule.GetProperty("params").GetProperty("behavior").GetString());
+        Assert.False(rule.TryGetProperty("sessionId", out _));
+        Assert.Equal("Browser.setDownloadBehavior", Method(chrome.Commands[0]));
+
+        await tabs.CloseAllAsync(CancellationToken.None);
+        await Open(tabs, Listing);
+
+        Assert.Equal("Browser.setDownloadBehavior", Method(chrome.Sockets[1].Sent[0]));
+    }
+
+    [Fact]
+    public async Task AChromeThatRefusesTheDownloadRuleStillSolves()
+    {
+        FakeChrome chrome = new() { RefusesDownloadRule = true };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+        BrowserSolver solver = new(tabs, new CapturingLogger());
+
+        Clearance? clearance = await solver.SolveAsync(Listing, CancellationToken.None);
+
+        Assert.Equal("the-token", clearance?.Cookie);
+        Assert.Contains(chrome.Commands, one => Method(one) == "Browser.setDownloadBehavior");
+    }
+
+    /// <remarks>
+    /// The kept profile may hold another host's clearance. Read there after a redirect it would be kept, and
+    /// sent, under the name of the host that was asked.
+    /// </remarks>
+    [Fact]
+    public async Task APageRedirectedToAnotherHostGivesNoCookieAndAsksForNone()
+    {
+        FakeChrome chrome = new() { Address = "https://another.example/landed" };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        IBrowserTab tab = await Open(tabs, Listing);
+
+        Assert.Null(await tab.CookieAsync("cf_clearance", CancellationToken.None));
+        Assert.DoesNotContain(chrome.Commands, one => Method(one) == "Network.getCookies");
+    }
+
+    [Theory]
+    [InlineData("ws://127.0.0.1:{1}/devtools/browser/x")]
+    [InlineData("ws://localhost:{0}/devtools/browser/x")]
+    [InlineData("wss://127.0.0.1:{0}/devtools/browser/x")]
+    public async Task OnlyTheAddressOnTheVeryPortAskedIsAccepted(string answered)
+    {
+        FakeChrome chrome = new()
+        {
+            AnswersWith = port => string.Format(CultureInfo.InvariantCulture, answered, port, port == 65535 ? 1 : port + 1),
+        };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Contains("ws://127.0.0.1:", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(chrome.Connected);
+    }
+
+    /// <remarks>
+    /// The one test of the real question, over the loopback address: the port answers with a redirect to a
+    /// second listener that would name a channel, and it must not be followed.
+    /// </remarks>
+    [Fact]
+    public async Task ARedirectFromThePortIsNotFollowed()
+    {
+        using TcpListener elsewhere = new(IPAddress.Loopback, 0);
+        using CancellationTokenSource done = new(TimeSpan.FromSeconds(20));
+        elsewhere.Start();
+
+        int other = ((IPEndPoint)elsewhere.LocalEndpoint).Port;
+        int followed = 0;
+        TcpListener? asked = null;
+
+        FakeChrome chrome = new()
+        {
+            Listens = port =>
+            {
+                asked = new(IPAddress.Loopback, port);
+                asked.Start();
+
+                _ = Serve(asked, $"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{other}/json/version\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", null, done.Token);
+
+                string body = $$"""{"webSocketDebuggerUrl":"ws://127.0.0.1:{{port}}/devtools/browser/x"}""";
+                _ = Serve(elsewhere, $"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}", () => followed++, done.Token);
+            },
+        };
+
+        try
+        {
+            await using OwnChromeTabs tabs = Tabs(chrome, startTimeout: TimeSpan.FromSeconds(1), askItself: true);
+
+            await Assert.ThrowsAsync<TimeoutException>(() => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
+
+            Assert.Equal(0, followed);
+            Assert.Empty(chrome.Connected);
+        }
+        finally
+        {
+            await done.CancelAsync();
+            asked?.Dispose();
+        }
+    }
+
+    private static async Task Serve(TcpListener listener, string answer, Action? served, CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                using TcpClient client = await listener.AcceptTcpClientAsync(ct);
+                NetworkStream stream = client.GetStream();
+                _ = await stream.ReadAsync(new byte[4096], ct);
+                served?.Invoke();
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), ct);
+            }
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // The test is over.
+        }
     }
 
     private static string Method(JsonElement command)
