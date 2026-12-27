@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using NoMercy.Plugin.TorrentDownloader.Solver;
 using NoMercy.Plugin.TorrentDownloader.Solver.DevTools;
 using NoMercy.PluginSdk.Abstractions;
@@ -31,6 +32,15 @@ public sealed class FakeChrome : IPluginProcess
 
     /// <summary>It runs and never answers.</summary>
     public bool NeverAnswers { get; init; }
+
+    /// <summary>The question on the port is never answered, not even with "not yet".</summary>
+    public bool AskHangs { get; init; }
+
+    /// <summary>The line Chrome writes on its error output at the spawn, given the debugging port.</summary>
+    public Func<int, string>? Announces { get; init; }
+
+    /// <summary>An error output that stays open and says only what the test writes on it.</summary>
+    public FakeStderr? Errors { get; init; }
 
     /// <summary>The address it answers instead of its own, given the port it was asked on.</summary>
     public Func<int, string>? AnswersWith { get; init; }
@@ -88,12 +98,19 @@ public sealed class FakeChrome : IPluginProcess
             throw Refuses;
         }
 
-        FakeHandle handle = new(DiesSaying ?? string.Empty) { FailsToStop = FailsToStop };
-        Handles.Add(handle);
-
-        Listens?.Invoke(int.Parse(
+        int port = int.Parse(
             arguments.Single(one => one.StartsWith("--remote-debugging-port=", StringComparison.Ordinal))["--remote-debugging-port=".Length..],
-            CultureInfo.InvariantCulture));
+            CultureInfo.InvariantCulture);
+
+        FakeHandle handle = new(DiesSaying ?? Announces?.Invoke(port) ?? string.Empty) { FailsToStop = FailsToStop };
+
+        if (Errors is not null)
+        {
+            handle.StandardError = Errors;
+        }
+
+        Handles.Add(handle);
+        Listens?.Invoke(port);
 
         if (DiesSaying is not null)
         {
@@ -112,7 +129,7 @@ public sealed class FakeChrome : IPluginProcess
             ? null
             : new Uri(AnswersWith?.Invoke(port) ?? $"ws://127.0.0.1:{port}/devtools/browser/the-browser");
 
-        return Task.FromResult(address);
+        return AskHangs ? new TaskCompletionSource<Uri?>().Task : Task.FromResult(address);
     }
 
     public Task<IDevToolsSocket> ConnectAsync(Uri address, CancellationToken ct)
@@ -202,7 +219,7 @@ public sealed class FakeHandle(string stderr) : IPluginProcessHandle
 
     public TextReader StandardOutput { get; } = new StringReader(string.Empty);
 
-    public TextReader StandardError { get; } = new StringReader(stderr);
+    public TextReader StandardError { get; set; } = new StringReader(stderr);
 
     public void Exit(int code)
     {
@@ -236,5 +253,21 @@ public sealed class FakeHandle(string stderr) : IPluginProcessHandle
         }
 
         return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>An error output that is still open: it gives a line when the test writes one.</summary>
+public sealed class FakeStderr : TextReader
+{
+    private readonly Channel<string> _lines = Channel.CreateUnbounded<string>();
+
+    public void Write(string line)
+    {
+        _lines.Writer.TryWrite(line);
+    }
+
+    public override async Task<string?> ReadLineAsync()
+    {
+        return await _lines.Reader.ReadAsync();
     }
 }

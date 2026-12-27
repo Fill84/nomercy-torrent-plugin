@@ -37,7 +37,7 @@ public sealed class DevToolsClient : IAsyncDisposable
     private int _last;
     private volatile bool _closed;
 
-    public DevToolsClient(IDevToolsSocket socket, TimeProvider? time = null, TimeSpan? timeout = null)
+    public DevToolsClient(IDevToolsSocket socket, TimeProvider? time = null, TimeSpan? timeout = null, int maxMessageBytes = 0)
     {
         _socket = socket;
         _time = time ?? TimeProvider.System;

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
 using NoMercy.Plugin.TorrentDownloader.Core.Sources;
 using NoMercy.Plugin.TorrentDownloader.Solver;
 using NoMercy.Plugin.TorrentDownloader.Tests.TestSupport;
@@ -23,7 +24,12 @@ public sealed class OwnChromeTests : IDisposable
     private readonly string _folder =
         Path.Combine(Path.GetTempPath(), "nomercy-torrent-tests", Guid.NewGuid().ToString("n"));
 
-    private OwnChromeTabs Tabs(FakeChrome chrome, TimeSpan? stopTimeout = null, TimeSpan? startTimeout = null, bool askItself = false)
+    private OwnChromeTabs Tabs(
+        FakeChrome chrome,
+        TimeSpan? stopTimeout = null,
+        TimeSpan? startTimeout = null,
+        bool askItself = false,
+        TimeProvider? time = null)
     {
         string binary = Path.Combine(_folder, "installed", "chrome.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(binary)!);
@@ -34,7 +40,7 @@ public sealed class OwnChromeTests : IDisposable
 
         ChromeGrant grant = new(() => chrome, () => grants, _folder, new CapturingLogger(), new(_ => [binary], true));
 
-        return new(() => chrome, grant, _folder, new CapturingLogger(), connect: chrome.ConnectAsync,
+        return new(() => chrome, grant, _folder, new CapturingLogger(), time, chrome.ConnectAsync,
             startTimeout: startTimeout, stopTimeout: stopTimeout, ask: askItself ? null : chrome.AskAsync);
     }
 
@@ -454,6 +460,342 @@ public sealed class OwnChromeTests : IDisposable
         {
             await done.CancelAsync();
             asked?.Dispose();
+        }
+    }
+
+    /// <remarks>
+    /// The list is compared whole: each switch in it was measured clearing a challenge, and the cache limit
+    /// is the one added since. The kept profile measured 161 MB on the owner's server after one run.
+    /// </remarks>
+    [Fact]
+    public async Task TheDiskCacheHasALimitAndNothingElseInTheArgumentsChanged()
+    {
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing);
+
+        Assert.Equal(
+            [
+                $"--remote-debugging-port={Assert.Single(chrome.Asked)}",
+                "--remote-debugging-address=127.0.0.1",
+                $"--user-data-dir={Path.Combine(_folder, "chrome-profile")}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-mode",
+                "--window-position=-32000,-32000",
+                "--window-size=1280,1024",
+                "--disable-features=CalculateNativeWinOcclusion",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+                "--disk-cache-size=52428800",
+                "about:blank",
+            ],
+            Assert.Single(chrome.Spawned).Arguments);
+    }
+
+    /// <remarks><c>docs/10-known-failures.md</c> D6: it stood with its control port open until the run ended.</remarks>
+    [Fact]
+    public async Task ABrowserIdleForSixtySecondsIsClosedAndTheNextPageStartsAnother()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+
+        await (await Open(tabs, Listing)).DisposeAsync();
+
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Equal(0, Closes(chrome));
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, Closes(chrome));
+        await Until(() => chrome.Handles[0].Disposed);
+
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(2, chrome.Spawned.Count);
+    }
+
+    [Fact]
+    public async Task ATabInUseKeepsTheBrowserOpenHoweverLongItTakes()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+
+        IBrowserTab busy = await Open(tabs, Listing);
+        await (await Open(tabs, Elsewhere)).DisposeAsync();
+
+        clock.Advance(TimeSpan.FromSeconds(60));
+        clock.Advance(TimeSpan.FromMinutes(30));
+        Assert.Equal(0, Closes(chrome));
+
+        await busy.DisposeAsync();
+        clock.Advance(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, Closes(chrome));
+    }
+
+    [Fact]
+    public async Task ATabAskedForAtFiftyNineSecondsStartsTheClockAgain()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+
+        await (await Open(tabs, Listing)).DisposeAsync();
+        clock.Advance(TimeSpan.FromSeconds(59));
+
+        IBrowserTab again = (await tabs.ForAsync(Listing.Host, CancellationToken.None))!;
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, Closes(chrome));
+
+        await again.DisposeAsync();
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Equal(0, Closes(chrome));
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, Closes(chrome));
+    }
+
+    /// <remarks>
+    /// A timer that has fired cannot be called back: its tick may arrive after a tab was asked for. The test
+    /// gives that late tick by hand.
+    /// </remarks>
+    [Fact]
+    public async Task ALateTickOfAnEarlierIdleTimeClosesNothing()
+    {
+        KeptTicks clock = new();
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+
+        await (await Open(tabs, Listing)).DisposeAsync();
+        Action late = clock.Idle[^1];
+
+        await (await tabs.ForAsync(Listing.Host, CancellationToken.None))!.DisposeAsync();
+        late();
+
+        Assert.Equal(0, Closes(chrome));
+    }
+
+    [Fact]
+    public async Task ATabOfTheLastRunHandedBackLateDoesNotCloseTheNextRunsBrowser()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+
+        IBrowserTab earlier = await Open(tabs, Listing);
+        await tabs.CloseAllAsync(CancellationToken.None);
+        await Open(tabs, Listing);
+
+        await earlier.DisposeAsync();
+        clock.Advance(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, Closes(chrome));
+    }
+
+    [Fact]
+    public async Task APageAskedForWhileTheIdleCloseIsBusyStartsOnlyAfterItHasEnded()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new() { ExitsOnClose = false };
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+        using ExitsAtTheEnd exits = new(chrome);
+
+        await (await Open(tabs, Listing)).DisposeAsync();
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(1, Closes(chrome));
+
+        Task<IBrowserTab> next = Open(tabs, Listing);
+        Assert.Single(chrome.Spawned);
+
+        chrome.Handles[0].Exit(0);
+        await next.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(chrome.Handles[0].Disposed);
+        Assert.Equal(2, chrome.Spawned.Count);    }
+
+    [Fact]
+    public async Task AnIdleCloseThatFailsThrowsNothingAndALaterPageStillWorks()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new() { ExitsOnClose = false, FailsToStop = true };
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+        using ExitsAtTheEnd exits = new(chrome);
+
+        await (await Open(tabs, Listing)).DisposeAsync();
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(1, Closes(chrome));
+
+        // The close is waiting for an exit that never comes; its five seconds pass on the test's clock.
+        await Until(() =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+
+            return chrome.Handles[0].Disposed;
+        });
+
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(2, chrome.Spawned.Count);    }
+
+    [Fact]
+    public async Task TheRunsEndWhileAnIdleCloseIsPendingClosesTheBrowserOnce()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new() { ExitsOnClose = false };
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+        using ExitsAtTheEnd exits = new(chrome);
+
+        await (await Open(tabs, Listing)).DisposeAsync();
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(1, Closes(chrome));
+
+        Task ending = tabs.CloseAllAsync(CancellationToken.None);
+
+        // The run's end waits for the close that is under way: it does not call the browser gone before it is.
+        Assert.False(ending.IsCompleted);
+
+        chrome.Handles[0].Exit(0);
+        await ending.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, Closes(chrome));
+        Assert.True(chrome.Handles[0].Disposed);
+    }
+
+    [Fact]
+    public async Task TheLineOnTheErrorOutputAloneConnects()
+    {
+        FakeChrome chrome = new()
+        {
+            AskHangs = true,
+            Announces = port => $"DevTools listening on ws://127.0.0.1:{port}/devtools/browser/said",
+        };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(new Uri($"ws://127.0.0.1:{chrome.Asked[0]}/devtools/browser/said"), Assert.Single(chrome.Connected));
+    }
+
+    /// <remarks>Another program may take the port between the plugin choosing it and the browser binding it.</remarks>
+    [Fact]
+    public async Task AnAnswerThatDiffersFromTheLineIsAnotherProgramAndIsRefused()
+    {
+        FakeChrome chrome = new()
+        {
+            Announces = port => $"DevTools listening on ws://127.0.0.1:{port}/devtools/browser/said",
+        };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Contains("Another program answered on port", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(chrome.Connected);
+    }
+
+    [Fact]
+    public async Task ALineThatComesAfterAnotherProgramsAnswerStillRefusesIt()
+    {
+        FakeStderr errors = new();
+        FakeChrome chrome = new() { Errors = errors };
+        await using OwnChromeTabs tabs = Tabs(chrome, time: new FakeTimeProvider());
+
+        Task<IBrowserTab> opening = Open(tabs, Listing);
+        errors.Write($"DevTools listening on ws://127.0.0.1:{chrome.Asked[0]}/devtools/browser/said");
+
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => opening.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Contains("Another program answered on port", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(chrome.Connected);
+    }
+
+    /// <remarks>Edge 159 writes no such line (measured 28 December 2026), so the answer must still serve.</remarks>
+    [Fact]
+    public async Task AnAnswerWithNoLineWithinTwoSecondsIsUsed()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new() { Errors = new() };
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+
+        Task<IBrowserTab> opening = Open(tabs, Listing);
+
+        clock.Advance(TimeSpan.FromMilliseconds(1900));
+        Assert.Empty(chrome.Connected);
+
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+        await opening.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(new Uri($"ws://127.0.0.1:{chrome.Asked[0]}/devtools/browser/the-browser"), Assert.Single(chrome.Connected));
+    }
+
+    [Theory]
+    [InlineData("ws://127.0.0.1:{1}/devtools/browser/x")]
+    [InlineData("ws://192.0.2.7:{0}/devtools/browser/x")]
+    public async Task ALineWithAnotherPortOrAnotherHostIsRefused(string said)
+    {
+        FakeChrome chrome = new()
+        {
+            NeverAnswers = true,
+            Announces = port => "DevTools listening on "
+                                + string.Format(CultureInfo.InvariantCulture, said, port, port == 65535 ? 1 : port + 1),
+        };
+        await using OwnChromeTabs tabs = Tabs(chrome, startTimeout: TimeSpan.FromSeconds(2));
+
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Contains("and not at ws://127.0.0.1:", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(chrome.Connected);
+    }
+
+    private static int Closes(FakeChrome chrome)
+    {
+        return chrome.Commands.Count(one => Method(one) == "Browser.close");
+    }
+
+    /// <summary>Waits, in real time, for what another thread is finishing.</summary>
+    private static async Task Until(Func<bool> done)
+    {
+        using CancellationTokenSource late = new(TimeSpan.FromSeconds(10));
+
+        while (!done())
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(5), late.Token);
+        }
+    }
+
+    /// <summary>
+    /// Ends every process the fake started, before the tabs are disposed: a test that failed part way would
+    /// otherwise wait for ever, on its own clock, for an exit that never comes.
+    /// </summary>
+    private sealed class ExitsAtTheEnd(FakeChrome chrome) : IDisposable
+    {
+        public void Dispose()
+        {
+            foreach (FakeHandle handle in chrome.Handles)
+            {
+                handle.Exit(0);
+            }
+        }
+    }
+
+    /// <summary>A test clock that also keeps each sixty-second tick, so a test can give one late.</summary>
+    private sealed class KeptTicks : FakeTimeProvider
+    {
+        public List<Action> Idle { get; } = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime == TimeSpan.FromSeconds(60))
+            {
+                Idle.Add(() => callback(state));
+            }
+
+            return base.CreateTimer(callback, state, dueTime, period);
         }
     }
 

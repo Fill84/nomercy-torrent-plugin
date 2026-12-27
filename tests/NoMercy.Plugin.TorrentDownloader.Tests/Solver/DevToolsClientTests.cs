@@ -88,6 +88,63 @@ public sealed class DevToolsClientTests
         await Assert.ThrowsAsync<IOException>(() => client.SendAsync("Page.reload", null, "s", CancellationToken.None));
     }
 
+    /// <remarks>A page's markup is the largest thing asked for. Without a limit the buffer grows as long as frames come.</remarks>
+    [Fact]
+    public async Task AMessageOverTheLimitFailsTheWaitingCommandAndClosesTheChannel()
+    {
+        const string Answer = """{"id":1,"result":{"value":"0123456789012345678901234567890123456789"}}""";
+
+        ScriptedSocket socket = new();
+        await using DevToolsClient client = new(socket, maxMessageBytes: Answer.Length - 1);
+
+        Task<JsonElement> asked = client.SendAsync("Runtime.evaluate", null, "s", CancellationToken.None);
+
+        socket.Push(Answer);
+
+        IOException refused = await Assert.ThrowsAsync<IOException>(() => asked.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Contains($"sent more than the limit of {Answer.Length - 1} bytes", refused.Message, StringComparison.Ordinal);
+        Assert.True(client.IsClosed);
+        Assert.True(socket.Disposed);
+
+        IOException later = await Assert.ThrowsAsync<IOException>(
+            () => client.SendAsync("Page.reload", null, "s", CancellationToken.None));
+
+        Assert.Equal(refused.Message, later.Message);
+    }
+
+    /// <remarks>Waiting for the end of the message first would let one without an end fill the memory.</remarks>
+    [Fact]
+    public async Task AMessageOverTheLimitIsRefusedBeforeItsEndArrives()
+    {
+        ScriptedSocket socket = new();
+        await using DevToolsClient client = new(socket, maxMessageBytes: 20);
+
+        Task<JsonElement> asked = client.SendAsync("Runtime.evaluate", null, "s", CancellationToken.None);
+
+        socket.PushUnfinished("""{"id":1,"result":{"value":""");
+
+        IOException refused = await Assert.ThrowsAsync<IOException>(() => asked.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Contains("sent more than the limit", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AMessageOfTheLimitItselfIsDelivered()
+    {
+        const string Answer = """{"id":1,"result":{"value":"0123456789012345678901234567890123456789"}}""";
+
+        ScriptedSocket socket = new();
+        await using DevToolsClient client = new(socket, maxMessageBytes: Answer.Length);
+
+        Task<JsonElement> asked = client.SendAsync("Runtime.evaluate", null, "s", CancellationToken.None);
+
+        socket.Push(Answer);
+
+        Assert.Equal(40, (await asked.WaitAsync(TimeSpan.FromSeconds(10))).GetProperty("value").GetString()!.Length);
+        Assert.False(client.IsClosed);
+    }
+
     [Fact]
     public async Task ACommandWithNoAnswerTimesOut()
     {

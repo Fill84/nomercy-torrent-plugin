@@ -45,6 +45,12 @@ public sealed class ScriptedSocket : IDevToolsSocket
         }
     }
 
+    /// <summary>Part of a message arrives, and its end never does.</summary>
+    public void PushUnfinished(string part)
+    {
+        _incoming.Writer.TryWrite((Encoding.UTF8.GetBytes(part), false));
+    }
+
     /// <summary>The other end goes away.</summary>
     public void Close()
     {
