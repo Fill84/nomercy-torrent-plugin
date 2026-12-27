@@ -42,6 +42,7 @@ public sealed class Chain : IAsyncDisposable
     private readonly BrowserSolver _solver;
     private readonly ISourceLedger? _ledger;
     private readonly ITorrentEngine? _engine;
+    private readonly IndexerKeys _keys;
 
     public Chain(
         IPluginContext context,
@@ -64,6 +65,10 @@ public sealed class Chain : IAsyncDisposable
         _gate = new(TimeProvider.System);
         Shipped = shipped;
         _clearances = new(shipped);
+
+        // Through the context at each ask, as the browser and the grants below are: a facade the server
+        // wires later is the one a request then reads its key from.
+        _keys = new(() => context.Secrets);
 
         // A handler a test hands over is the test's, and is shared with the
         // trackers' client: disposing it with this client would pull the wire
@@ -447,13 +452,18 @@ public sealed class Chain : IAsyncDisposable
     /// </summary>
     private ChallengeAwareFetch Fetch()
     {
-        return new(_http, _gate, _context.Grants, _clearances, _solver, _solver, _tabs.WhyNot);
+        return new(_http, _gate, _context.Grants, _clearances, _solver, _solver, _tabs.WhyNot, keys: _keys);
     }
 
     /// <summary>An indexer the owner added, as a source like any other.</summary>
+    /// <remarks>
+    /// Where the owner wrote <c>{apikey}</c> the address carries the indexer's stand-in, and the key itself is
+    /// put into the request by the fetch (<see cref="IndexerKeys"/>). So nothing built from this definition
+    /// has the key in it to show.
+    /// </remarks>
     private static SourceDefinition Owned(OwnIndexer indexer)
     {
-        return new(indexer.Name, indexer.Kind, indexer.Address)
+        return new(indexer.Name, indexer.Kind, IndexerKeys.Carried(indexer))
         {
             Priority = indexer.Priority,
             MinimumIntervalSeconds = indexer.MinimumIntervalSeconds,

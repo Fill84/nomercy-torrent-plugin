@@ -31,6 +31,12 @@ public enum FetchOutcome
     /// so the owner is told what to fix rather than blaming the site.
     /// </summary>
     NoBrowser,
+
+    /// <summary>
+    /// The address has a place for the owner's API key and none is stored. It was not asked, so it is not
+    /// the site refusing us.
+    /// </summary>
+    NoKey,
 }
 
 /// <summary>

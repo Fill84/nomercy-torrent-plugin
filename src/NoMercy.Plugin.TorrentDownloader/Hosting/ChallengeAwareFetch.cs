@@ -23,7 +23,8 @@ public sealed class ChallengeAwareFetch(
     IChallengeSolver? solver = null,
     IPageSource? pages = null,
     string? browserOff = null,
-    TimeProvider? time = null) : IFetch, ISessionPost
+    TimeProvider? time = null,
+    IndexerKeys? keys = null) : IFetch, ISessionPost
 {
     /// <summary>
     /// A form posted the way a page is read: granted, through the host's gate, with the clearance.
@@ -232,11 +233,12 @@ public sealed class ChallengeAwareFetch(
     /// <remarks>
     /// The browser keeps its profile, and the profile keeps its history: an owner's indexer address with
     /// <c>apikey=</c> in it would be written to disk there. What counts as a key is what
-    /// <see cref="Addresses.Redact"/> blanks, so the two cannot disagree.
+    /// <see cref="Addresses.Redact"/> blanks, so the two cannot disagree, and the place an own indexer's
+    /// stored key goes (<see cref="IndexerKeys"/>), wherever in the address that is.
     /// </remarks>
     private static FetchResult? KeptFromTheBrowser(Uri address)
     {
-        return Addresses.Redact(address) == address.ToString()
+        return Addresses.Redact(address) == address.ToString() && !IndexerKeys.HasAPlaceForAKey(address)
             ? null
             : FetchResult.Failed(FetchFailure.For(
                 FetchOutcome.Challenged,
@@ -408,11 +410,25 @@ public sealed class ChallengeAwareFetch(
     /// </remarks>
     private async Task<Answer> Plain(Uri address, CancellationToken ct)
     {
+        // Read now and held for this request and its redirects only. The address in hand keeps the
+        // stand-in throughout, so whatever is said about this request is said without the key.
+        IndexerKeysOfARequest held = keys is null ? IndexerKeysOfARequest.None : await keys.ForAsync(address, ct);
+
+        if (held.Missing)
+        {
+            return new(
+                FetchResult.Failed(FetchFailure.For(
+                    FetchOutcome.NoKey,
+                    address,
+                    $"The address of this indexer on {address.Host} has a place for an API key and no API key is stored for it, so it was not asked.")),
+                address);
+        }
+
         Uri at = address;
 
         for (int followed = 0; ; followed++)
         {
-            Reply reply = await gate.RunAsync(at.Host, async token => await Send(at, at.Host, token), ct);
+            Reply reply = await gate.RunAsync(at.Host, async token => await Send(at, held, at.Host, token), ct);
 
             if (reply.Next is not Uri next)
             {
@@ -469,11 +485,14 @@ public sealed class ChallengeAwareFetch(
         return next;
     }
 
-    private async Task<Reply> Send(Uri address, string host, CancellationToken ct)
+    private async Task<Reply> Send(Uri address, IndexerKeysOfARequest held, string host, CancellationToken ct)
     {
         try
         {
-            using HttpRequestMessage request = new(HttpMethod.Get, address);
+            // The one place a stored key is written into an address: the request itself.
+            Uri sent = held.Sent(address);
+
+            using HttpRequestMessage request = new(HttpMethod.Get, sent);
 
             Dress(request, host);
 
@@ -505,11 +524,12 @@ public sealed class ChallengeAwareFetch(
             }
 
             // Before the refusal below: a redirect is an answer, and the clearance it was asked with still holds.
-            if (SentOnTo(response, address) is Uri next)
+            if (SentOnTo(response, sent) is Uri next)
             {
                 gate.Succeeded(host);
 
-                return new(null, next);
+                // A site writes this address from the request it was sent, so it can repeat the key.
+                return new(null, held.Hidden(next));
             }
 
             if (!response.IsSuccessStatusCode)
