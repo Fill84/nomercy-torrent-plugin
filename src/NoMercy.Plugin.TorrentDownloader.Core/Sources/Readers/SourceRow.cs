@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace NoMercy.Plugin.TorrentDownloader.Core.Sources.Readers;
@@ -158,12 +160,17 @@ public static class Html
     {
         return Numeric.Replace(text, match =>
             {
-                bool hexadecimal = match.Groups[1].Value.Length > 0;
-                int code = Convert.ToInt32(match.Groups[2].Value, hexadecimal ? 16 : 10);
+                NumberStyles style = match.Groups[1].Value.Length > 0 ? NumberStyles.AllowHexSpecifier : NumberStyles.None;
 
-                // A code point outside what a character can be is not one, and
-                // leaving the entity as written says more than a question mark.
-                return code is > 0 and <= 0x10FFFF ? char.ConvertFromUtf32(code) : match.Value;
+                // A reference that names no character is left as written, which
+                // says more than a question mark: too long a number, letters in
+                // a decimal one, past the last code point, or half a surrogate
+                // pair. A throw here would cost the source every row it answered.
+                return int.TryParse(match.Groups[2].Value, style, CultureInfo.InvariantCulture, out int code)
+                       && code > 0
+                       && Rune.IsValid(code)
+                    ? char.ConvertFromUtf32(code)
+                    : match.Value;
             })
             .Replace("&amp;", "&", StringComparison.Ordinal)
             .Replace("&#039;", "'", StringComparison.Ordinal)
