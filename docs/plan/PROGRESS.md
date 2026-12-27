@@ -43,7 +43,16 @@ had given 28 in November before that day.
   FewestPeersHave` fails now and then in a full run on a loaded machine and passes alone (6 of 6);
   TorrentGalaxy's cookie page does not sit the indexer out for the rest of the run; EZTV has a JSON
   address by IMDb id that no challenge stands before, and the plugin holds no IMDb id to ask it with.
-- **Current:** `S18-03`, the version (0.8.6) and seen on beast-unit.
+- **0.8.6 is out** (27 December 2026): tag `v0.8.6` on both forges, the build run green, the package on
+  Forgejo and GitHub; the NoMercy Marketplace built, scanned and signed it (released the same day), and the
+  public index lists it. Before the tag: 0 warnings, 1,732 tests passed, format clean; compat-gate SAFE;
+  secops SAFE, with its three small hardenings taken.
+- **On beast-unit:** 0.8.6 is installed through the catalogue page. The server holds it switched off —
+  "widened its capabilities past its recorded consent" — until the owner approves `process.spawn` on the
+  plugin's page. **While it waits the whole plugin is off, downloads included.**
+- **Current:** `S18-03`, seen on beast-unit. Still to see there, in this order: the owner approves the new
+  access; a run asks for Brave (`C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe`); the
+  owner approves that file; the next run clears a challenge in it and a source behind one gives rows.
 
 **16 October 2026: `S17` — the plugin finished, on the owner's word that day.** `SPRINTS.md` § S17.
 Media-server #599 and #600 are closed, so `S15-04` is unblocked. `S17-02` is done and
