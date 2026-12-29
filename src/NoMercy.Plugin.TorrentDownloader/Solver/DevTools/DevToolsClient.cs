@@ -59,6 +59,9 @@ public sealed class DevToolsClient : IAsyncDisposable
     /// <summary>Whether nothing more can be asked.</summary>
     public bool IsClosed => _closed;
 
+    /// <summary>Done when the channel has closed, which is also how a browser that ends says so.</summary>
+    public Task Closed => _listening;
+
     /// <summary>Sends one command and answers with its <c>result</c>.</summary>
     /// <param name="method">The protocol's name for it, such as <c>Page.navigate</c>.</param>
     /// <param name="parameters">What it takes, or null.</param>

@@ -16,28 +16,33 @@ browser the media server provides (`IPluginContext.Browser`, media-server #601),
 
 ## No window on the screen
 
-**The plugin's own browser is started without a window** (`--no-startup-window`), and every page is made with
-`Target.createTarget` `hidden: true`: a page only the control channel knows, that no window and no tab strip
-shows. There is nothing on the screen, no button on the taskbar, and nothing to close. It is not headless,
-and it clears challenges as a window does. Measured 29 December 2026 on Windows with the shipped code, each
-browser started on a desktop of its own that was looked at about every 50 ms:
+**The plugin's own browser is started without a window** (`--no-startup-window`), and every page it is sent
+anywhere with is made with `Target.createTarget` `hidden: true`: a page only the control channel knows, that no
+window and no tab strip shows. Nothing stays on the screen, there is no button on the taskbar, and there is
+nothing to close. It is not headless, and it clears challenges as a window does.
 
-| Browser | Challenges cleared, cookies emptied first | The next run | Windows seen |
+**One page has a window for a moment at each start.** Chromium makes a hidden page only while the browser has a
+page of any kind (`content/browser/devtools/protocol/target_handler.cc`, read 29 December 2026; the refusal
+reads "Hidden target can be created only when remote debugging is enabled"), and started without a window it has
+none. So the plugin opens one empty page in a window at -32000,-32000, makes the first hidden page, and closes
+the other. The browser goes on without a window, and the first hidden page stays for the next ones. The page in
+the window is in a browser context of its own, a private window: in an ordinary one Brave puts the pages of the
+last time back, and then the window stays.
+
+Measured 29 December 2026 on Windows with the shipped code, each browser on a desktop of its own that was looked
+at about sixty times a second, cookies emptied first, two runs one straight after the other, against TorrentBay,
+EZTV, 1337x and TorrentDownloads:
+
+| Browser | First run, all four cleared in | Second run | Its window was seen in |
 | --- | --- | --- | --- |
-| Brave 159 | TorrentBay, EZTV, 1337x and TorrentDownloads in 9.2 to 11.1 seconds | all four, in 4.3 to 6.6 seconds | none in 419 looks |
-| Chrome 159 | the same four in 10.9 to 15.5 seconds | all four, in 3.2 to 3.9 seconds | none in 424 looks |
-| Edge 159, with its window | TorrentBay and EZTV in 9.0 and 9.2 seconds (by a script, not the shipped code) | TorrentBay and 1337x, in 2.4 and 2.9 seconds | one, at -32000,-32000 |
+| Brave 159, with seven old pages to bring back | 11.9 to 13.4 seconds | 2.6 to 4.0 seconds | 3 of 1082 looks |
+| Chrome 159 | 13.2 to 14.5 seconds | 2.7 to 4.9 seconds | 3 of 1231 |
+| Edge 159 | 11.2 to 12.9 seconds | 1.9 to 4.1 seconds | 2 of 1123 |
 
-- **A browser still coming up refuses such a page** ("Hidden target can be created only when remote debugging
-  is enabled") after its control channel is open: usually for under a second, Brave once for 7.2. It is asked
-  again every 250 ms for 20 seconds.
-- **Edge refuses it for as long as it has no window**, so it is started with one, off the screen
-  (`--window-position=-32000,-32000`), and its pages are hidden all the same. So is any other browser that
-  still refuses after the 20 seconds, and that is remembered as long as the plugin runs. **That window has a
-  button on the taskbar, and a click on it can bring it onto the screen.** Edge therefore comes after Brave
-  in what is looked for.
-- **Until 29 December 2026 every browser had that window.** The owner saw it on beast-unit, full of tabs:
-  its profile had it down as maximized (`docs/10-known-failures.md` D9).
+In an earlier run of that day two challenges in Brave needed the one reload, and cleared after 50 seconds.
+
+Until that day every browser had a window off the screen for as long as it ran, with a button on the taskbar:
+one click brought it into view (`docs/10-known-failures.md` D9).
 
 The server's browser hides its window itself (media-server
 `src/NoMercy.Plugins/Browser/HiddenChrome.cs`, read 20 October 2026): on Windows a desktop of its own,
@@ -122,14 +127,21 @@ The plugin's own browser, whichever of the family was granted (`Solver/OwnChrome
   `--user-data-dir=<data folder>/chrome-profile`, `--no-first-run`, `--no-default-browser-check`,
   `--disable-background-mode`, `--window-position=-32000,-32000`, `--window-size=1280,1024`,
   `--disable-features=CalculateNativeWinOcclusion`, `--disable-backgrounding-occluded-windows`,
-  `--disable-renderer-backgrounding`, `--disk-cache-size=52428800`, `--hide-crash-restore-bubble`, and then
-  `--no-startup-window`, or `about:blank` for a browser that needs a window. The three switches before
-  the cache limit keep a page nobody can see from being slowed down, which matters on a locked server. The
-  bubble is Chrome's "Restore pages?", a window of its own at the top left of the screen after Chrome was
-  killed (measured 29 December 2026). No `--headless`, no `--enable-automation`.
+  `--disable-renderer-backgrounding`, `--disk-cache-size=52428800`, `--hide-crash-restore-bubble`,
+  `--no-startup-window`. The three switches before the cache limit keep a page nobody can see from being slowed
+  down, which matters on a locked server. The bubble is Chrome's "Restore pages?", a window of its own at the
+  top left of the screen after Chrome was killed (measured 29 December 2026). No `--headless`, no
+  `--enable-automation`.
 - **The list of the last pages is removed before every start** (`Default/Sessions` in the profile; the cookies
-  are elsewhere and stay). Brave's own default is to open them all again
-  (`docs/10-known-failures.md` D10).
+  are elsewhere and stay). Brave's own default is to open them all again (`docs/10-known-failures.md` D10).
+  Where it cannot be removed nothing comes back all the same, since no ordinary window is opened.
+- **Edge starts itself again.** The process that was started ends with code 0 and another one, with the same
+  arguments, answers on the same port: nine starts of nine on 29 December 2026, and none in the first runs of
+  that day. So a browser that ended with code 0 is still asked for 10 seconds; any other code is a failure at
+  once. It has no process here to kill, so it is ended by `Browser.close` and waited for until its channel
+  closes. Where nothing here is connected to it, after a start that failed or was cancelled or a channel that
+  was lost, it is found on its port and closed the same way: left running it would hold the profile, and every
+  later start would hand over to it and fail (`docs/10-known-failures.md` D11).
 - **The profile is kept between runs.** A kept profile keeps its cookies and needs no clearing up. Its disk
   cache is limited to 50 MB since 27 December 2026: the profile measured 161 MB on the owner's server after
   one run.
@@ -152,8 +164,8 @@ The plugin's own browser, whichever of the family was granted (`Solver/OwnChrome
   browser by it. One message from the browser may hold 32 MB; beyond that the channel is closed and what
   waits fails saying so. A page's markup is the largest thing asked for, and EZTV's measured 680 KB
   (27 December 2026).
-- **One Chrome, one page per host**, kept for the run. A second host opens a second page. One more, empty, is
-  the page that showed the browser takes hidden ones; it stays until the browser closes.
+- **One Chrome, one page per host**, kept for the run. A second host opens a second page. The empty hidden page
+  of the start is there besides them.
 - **Closed once it has stood idle for 60 seconds** (since 27 December 2026): no tab in use and none asked
   for. Until then it stayed up, its control port open on the loopback address, from the first page until the
   run ended, which could be many minutes after the last page was read. The next page starts it again, and the
@@ -201,9 +213,9 @@ Looked for, in order, each only if the file is there. **Nothing is downloaded.**
 
 | System | Looked for |
 | --- | --- |
-| Windows | `Google\Chrome\Application\chrome.exe` under `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`; `BraveSoftware\Brave-Browser\Application\brave.exe` under `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`; `Microsoft\Edge\Application\msedge.exe` under `%ProgramFiles(x86)%`, `%ProgramFiles%`; `%LOCALAPPDATA%\Chromium\Application\chrome.exe`; any `chrome.exe` under the data folder's `browser/` |
-| Linux | `/usr/bin/` `google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `brave-browser`, `brave-browser-stable`, `microsoft-edge`, `microsoft-edge-stable`; any `chrome` under `browser/` |
-| macOS | under `/Applications`, the program inside `Google Chrome.app`, `Brave Browser.app`, `Microsoft Edge.app`, `Chromium.app` |
+| Windows | `Google\Chrome\Application\chrome.exe` under `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`; `Microsoft\Edge\Application\msedge.exe` under `%ProgramFiles(x86)%`, `%ProgramFiles%`; `BraveSoftware\Brave-Browser\Application\brave.exe` under `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`; `%LOCALAPPDATA%\Chromium\Application\chrome.exe`; any `chrome.exe` under the data folder's `browser/` |
+| Linux | `/usr/bin/` `google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `microsoft-edge`, `microsoft-edge-stable`, `brave-browser`, `brave-browser-stable`; any `chrome` under `browser/` |
+| macOS | under `/Applications`, the program inside `Google Chrome.app`, `Microsoft Edge.app`, `Brave Browser.app`, `Chromium.app` |
 
 - The manifest names `process.spawn`, and the owner approves the capability and the file. The first one
   found is asked for, once per plugin lifetime, at the start of a run's clearance pass, with the reason:
@@ -213,7 +225,7 @@ Looked for, in order, each only if the file is there. **Nothing is downloaded.**
   `google-chrome-stable`, `Google Chrome`, `msedge`, `microsoft-edge`, `microsoft-edge-stable`,
   `Microsoft Edge`, `brave`, `brave-browser`, `brave-browser-stable`, `Brave Browser`, `chromium`,
   `chromium-browser`, `Chromium`. It is started by that name.
-- **Among several granted**, Chrome comes first, then Brave, Edge, Chromium, and the old copy last. A
+- **Among several granted**, Chrome comes first, then Edge, Brave, Chromium, and the old copy last. A
   granted browser is used: no other installed one is asked for.
 - **An installed browser is preferred to the old copy** under `browser/`, the plugin's own download of
   before October 2026, which gets no updates and would browse sites laden with adverts. While only the old

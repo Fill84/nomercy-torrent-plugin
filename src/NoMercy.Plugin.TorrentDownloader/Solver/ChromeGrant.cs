@@ -31,8 +31,7 @@ public sealed record ChromeLocations(Func<string, IEnumerable<string>> Candidate
         return new(OnLinux, OperatingSystem.IsLinux() && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")));
     }
 
-    /// <summary>Chrome, Brave, Edge, Chromium, and the plugin's old download last.</summary>
-    /// <remarks>Edge after Brave: it is the one that needs a window (<see cref="OwnChrome"/>).</remarks>
+    /// <summary>Chrome, Edge, Brave, Chromium, and the plugin's old download last.</summary>
     /// <param name="variable">The system's environment, for its program folders.</param>
     /// <param name="dataFolder">The plugin's data folder.</param>
     public static IEnumerable<string> OnWindows(Func<string, string?> variable, string dataFolder)
@@ -40,8 +39,8 @@ public sealed record ChromeLocations(Func<string, IEnumerable<string>> Candidate
         (string[] Under, string[] File)[] installed =
         [
             (["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"], ["Google", "Chrome", "Application", "chrome.exe"]),
-            (["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"], ["BraveSoftware", "Brave-Browser", "Application", "brave.exe"]),
             (["ProgramFiles(x86)", "ProgramFiles"], ["Microsoft", "Edge", "Application", "msedge.exe"]),
+            (["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"], ["BraveSoftware", "Brave-Browser", "Application", "brave.exe"]),
             (["LOCALAPPDATA"], ["Chromium", "Application", "chrome.exe"]),
         ];
 
@@ -68,8 +67,8 @@ public sealed record ChromeLocations(Func<string, IEnumerable<string>> Candidate
         return
         [
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
             "/Applications/Chromium.app/Contents/MacOS/Chromium",
         ];
     }
@@ -83,10 +82,10 @@ public sealed record ChromeLocations(Func<string, IEnumerable<string>> Candidate
             "/usr/bin/google-chrome-stable",
             "/usr/bin/chromium",
             "/usr/bin/chromium-browser",
-            "/usr/bin/brave-browser",
-            "/usr/bin/brave-browser-stable",
             "/usr/bin/microsoft-edge",
             "/usr/bin/microsoft-edge-stable",
+            "/usr/bin/brave-browser",
+            "/usr/bin/brave-browser-stable",
             .. Under(dataFolder, "chrome"),
         ];
     }
@@ -155,14 +154,14 @@ public sealed class ChromeGrant(
         + "and the other sources behind a challenge are not read.";
 
     /// <summary>
-    /// The names a granted file may have, a row to a family, the preferred family first: Chrome, Brave, Edge,
+    /// The names a granted file may have, a row to a family, the preferred family first: Chrome, Edge, Brave,
     /// Chromium. All are started with the same arguments.
     /// </summary>
     private static readonly string[][] Families =
     [
         ["chrome", "google-chrome", "google-chrome-stable", "Google Chrome"],
-        ["brave", "brave-browser", "brave-browser-stable", "Brave Browser"],
         ["msedge", "microsoft-edge", "microsoft-edge-stable", "Microsoft Edge"],
+        ["brave", "brave-browser", "brave-browser-stable", "Brave Browser"],
         ["chromium", "chromium-browser", "Chromium"],
     ];
 

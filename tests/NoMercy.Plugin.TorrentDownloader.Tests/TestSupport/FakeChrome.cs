@@ -54,19 +54,26 @@ public sealed class FakeChrome : IPluginProcess
     /// <summary>Chrome answers the rule against downloads with an error.</summary>
     public bool RefusesDownloadRule { get; init; }
 
-    /// <summary>How often a page without a window is refused first, as by a browser still coming up.</summary>
-    public int HiddenNotYet { get; init; }
+    /// <summary>
+    /// The pages the running Chrome has open: whether each is in a window, by its target. An ordinary window brings
+    /// the pages of the last time back with it, as Brave's does.
+    /// </summary>
+    public Dictionary<string, bool> Pages { get; } = [];
 
-    /// <summary>A page without a window is refused unless the browser was started with one, as Edge does.</summary>
-    public bool NeedsAWindow { get; init; }
+    /// <summary>How many control channels fail to open before one does.</summary>
+    public int ConnectFails { get; set; }
 
-    private int _hiddenAsked;
+    /// <summary>No page can be opened in it at all.</summary>
+    public bool RefusesPages { get; init; }
 
     /// <summary>Thrown by the spawn: the server refusing the capability.</summary>
     public PluginRefusedException? Refuses { get; set; }
 
     /// <summary>Set, Chrome writes this on stderr and exits before it opens its control channel.</summary>
     public string? DiesSaying { get; init; }
+
+    /// <summary>The process that was started ends at once with code 0, and another one answers on its port, as Edge does.</summary>
+    public bool StartsItselfAgain { get; init; }
 
     /// <summary>Whether <c>Browser.close</c> ends the process, as a healthy Chrome's does.</summary>
     public bool ExitsOnClose { get; init; } = true;
@@ -100,6 +107,7 @@ public sealed class FakeChrome : IPluginProcess
         CancellationToken ct = default)
     {
         Spawned.Add((binary, arguments));
+        Pages.Clear();
 
         if (Refuses is not null)
         {
@@ -117,6 +125,9 @@ public sealed class FakeChrome : IPluginProcess
             handle.StandardError = Errors;
         }
 
+        // A process that ends takes its control channel with it.
+        int channel = Sockets.Count;
+        handle.Ended = () => Sockets.ElementAtOrDefault(channel)?.Close();
         Handles.Add(handle);
         Listens?.Invoke(port);
 
@@ -125,12 +136,23 @@ public sealed class FakeChrome : IPluginProcess
             handle.Exit(1);
         }
 
+        if (StartsItselfAgain)
+        {
+            handle.Exit(0);
+        }
+
         return Task.FromResult<IPluginProcessHandle>(handle);
     }
 
     /// <summary>Chrome's answer on its port: where its control channel is, or null while there is none yet.</summary>
     public Task<Uri?> AskAsync(int port, CancellationToken ct)
     {
+        // A process that ended answers no more, unless another one took over from it.
+        if (!StartsItselfAgain && DiesSaying is null && Handles[^1].HasExited)
+        {
+            return Task.FromResult<Uri?>(null);
+        }
+
         Asked.Add(port);
 
         Uri? address = DiesSaying is not null || NeverAnswers || Asked.Count <= NotYet
@@ -143,6 +165,11 @@ public sealed class FakeChrome : IPluginProcess
     public Task<IDevToolsSocket> ConnectAsync(Uri address, CancellationToken ct)
     {
         Connected.Add(address);
+
+        if (ConnectFails-- > 0)
+        {
+            throw new IOException("The connection was reset.");
+        }
 
         ScriptedSocket socket = new();
         socket.OnSent = command => Answer(socket, command);
@@ -170,17 +197,42 @@ public sealed class FakeChrome : IPluginProcess
             return;
         }
 
-        if (method == "Target.createTarget"
-            && Spawned[^1].Arguments.Contains("--no-startup-window")
-            && (NeedsAWindow || ++_hiddenAsked <= HiddenNotYet))
+        if (method == "Target.createTarget")
         {
-            socket.Push($$$"""{"id":{{{id}}},"error":{"code":-32000,"message":"Hidden target can be created only when remote debugging is enabled"}}""");
+            bool hidden = command.GetProperty("params").TryGetProperty("hidden", out JsonElement asked) && asked.GetBoolean();
 
-            return;
+            // As Chromium has it: a page no window shows is made only while there is a page already.
+            if (RefusesPages || (hidden && Pages.Count == 0))
+            {
+                socket.Push($$$"""{"id":{{{id}}},"error":{"code":-32000,"message":"Hidden target can be created only when remote debugging is enabled"}}""");
+
+                return;
+            }
+
+            Pages[$"target-{id}"] = !hidden;
+
+            if (!hidden && !command.GetProperty("params").TryGetProperty("browserContextId", out _))
+            {
+                Pages["of the last time"] = true;
+            }
+        }
+
+        if (method == "Target.disposeBrowserContext")
+        {
+            foreach (string inAWindow in Pages.Where(page => page.Value && page.Key != "of the last time").Select(page => page.Key).ToArray())
+            {
+                Pages.Remove(inAWindow);
+            }
+        }
+
+        if (method == "Target.closeTarget")
+        {
+            Pages.Remove(command.GetProperty("params").GetProperty("targetId").GetString()!);
         }
 
         JsonObject result = method switch
         {
+            "Target.createBrowserContext" => new() { ["browserContextId"] = "private" },
             "Target.createTarget" => new() { ["targetId"] = $"target-{id}" },
             "Target.attachToTarget" => new() { ["sessionId"] = $"session-{id}" },
             "Page.navigate" => NavigateError is null
@@ -228,6 +280,8 @@ public sealed class FakeHandle(string stderr) : IPluginProcessHandle
 
     public bool Disposed { get; private set; }
 
+    public Action? Ended { get; set; }
+
     public int Id => 4321;
 
     public bool HasExited => _exit.Task.IsCompleted;
@@ -240,7 +294,10 @@ public sealed class FakeHandle(string stderr) : IPluginProcessHandle
 
     public void Exit(int code)
     {
-        _exit.TrySetResult(code);
+        if (_exit.TrySetResult(code))
+        {
+            Ended?.Invoke();
+        }
     }
 
     public Task<int> WaitForExitAsync(CancellationToken ct = default)

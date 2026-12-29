@@ -29,10 +29,9 @@ public sealed class OwnChromeTests : IDisposable
         TimeSpan? stopTimeout = null,
         TimeSpan? startTimeout = null,
         bool askItself = false,
-        TimeProvider? time = null,
-        string program = "chrome.exe")
+        TimeProvider? time = null)
     {
-        string binary = Path.Combine(_folder, "installed", program);
+        string binary = Path.Combine(_folder, "installed", "chrome.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(binary)!);
         File.WriteAllText(binary, string.Empty);
 
@@ -182,12 +181,22 @@ public sealed class OwnChromeTests : IDisposable
 
         List<JsonElement> commands = [.. chrome.Commands];
         Assert.Equal(
-            ["Browser.setDownloadBehavior", "Target.createTarget", "Target.createTarget", "Target.attachToTarget", "Page.navigate", "Runtime.evaluate"],
+            [
+                "Browser.setDownloadBehavior",
+                "Target.createBrowserContext",
+                "Target.createTarget",
+                "Target.createTarget",
+                "Target.disposeBrowserContext",
+                "Target.createTarget",
+                "Target.attachToTarget",
+                "Page.navigate",
+                "Runtime.evaluate",
+            ],
             commands.Select(Method));
-        commands.RemoveRange(0, 2);
+        commands.RemoveRange(0, 5);
         Assert.True(commands[1].GetProperty("params").GetProperty("flatten").GetBoolean());
         Assert.Equal(Listing.AbsoluteUri, commands[2].GetProperty("params").GetProperty("url").GetString());
-        Assert.Equal("session-4", commands[2].GetProperty("sessionId").GetString());
+        Assert.Equal("session-7", commands[2].GetProperty("sessionId").GetString());
         Assert.Equal(OwnChromeTabs.ReadyExpression, commands[3].GetProperty("params").GetProperty("expression").GetString());
     }
 
@@ -324,6 +333,106 @@ public sealed class OwnChromeTests : IDisposable
         await Assert.ThrowsAnyAsync<Exception>(() => Open(tabs, Elsewhere).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Single(chrome.Spawned);
         Assert.True(chrome.Handles[0].Disposed);
+    }
+
+    /// <remarks>
+    /// <c>docs/10-known-failures.md</c> D11: Edge 159 starts itself again as another process, on the same port,
+    /// and the one that was started ends with code 0 (29 December 2026). That was read as a browser gone.
+    /// </remarks>
+    [Fact]
+    public async Task ABrowserThatStartsItselfAgainIsUsedAndIsAskedToClose()
+    {
+        FakeChrome chrome = new() { StartsItselfAgain = true, NotYet = 3 };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Single(chrome.Spawned);
+        Assert.Equal(0, Closes(chrome));
+
+        await tabs.CloseAllAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, Closes(chrome));
+        Assert.True(chrome.Handles[0].Disposed);
+    }
+
+    /// <remarks>Handing over to a browser that already has the profile looks the same, and nothing answers then.</remarks>
+    [Fact]
+    public async Task ABrowserThatEndsWithCodeNoughtAndNeverAnswersFailsAfterTenSeconds()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new() { StartsItselfAgain = true, NeverAnswers = true };
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+
+        Task<IBrowserTab> opening = Open(tabs, Listing);
+        DateTimeOffset began = clock.GetUtcNow();
+        await Until(() =>
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(500));
+
+            return opening.IsCompleted;
+        });
+
+        InvalidOperationException failed = await Assert.ThrowsAsync<InvalidOperationException>(() => opening);
+
+        Assert.Contains("exited with code 0", failed.Message, StringComparison.Ordinal);
+        Assert.True(clock.GetUtcNow() - began >= TimeSpan.FromSeconds(10));
+    }
+
+    /// <remarks>A browser whose own process is gone can be ended in no other way than by asking it.</remarks>
+    [Fact]
+    public async Task ABrowserThatCouldNotBeMadeReadyIsAskedToClose()
+    {
+        FakeChrome chrome = new() { RefusesPages = true };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(1, Closes(chrome));
+        Assert.True(chrome.Handles[0].Disposed);
+    }
+
+    /// <remarks>
+    /// Left running it would hold the profile, and every later start would hand over to it and fail. It has no
+    /// process here to kill, so it is found on its port.
+    /// </remarks>
+    [Fact]
+    public async Task ABrowserThatStartedItselfAgainIsClosedWhenItsStartFails()
+    {
+        FakeChrome chrome = new() { StartsItselfAgain = true, ConnectFails = 1 };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Assert.ThrowsAsync<IOException>(() => Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(1, Closes(chrome));
+    }
+
+    [Fact]
+    public async Task ABrowserThatStartedItselfAgainIsClosedWhenItsStartIsCancelled()
+    {
+        FakeChrome chrome = new() { StartsItselfAgain = true, NotYet = 3 };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+        using CancellationTokenSource stop = new();
+        IBrowserTab tab = (await tabs.ForAsync(Listing.Host, CancellationToken.None))!;
+
+        Task going = tab.GoToAsync(Listing, stop.Token);
+        await stop.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => going.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, Closes(chrome));
+    }
+
+    [Fact]
+    public async Task ABrowserThatStartedItselfAgainIsClosedWhenItsChannelWasLost()
+    {
+        FakeChrome chrome = new() { StartsItselfAgain = true };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+        chrome.Sockets[0].Close();
+        await tabs.CloseAllAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, Closes(chrome));
     }
 
     [Fact]
@@ -466,8 +575,8 @@ public sealed class OwnChromeTests : IDisposable
     }
 
     /// <remarks>
-    /// The list is compared whole: started with it, Chrome and Brave cleared every challenge asked of them with
-    /// no window on the desktop (measured 29 December 2026). The cache limit is there because the kept profile
+    /// The list is compared whole: started with it, Chrome, Brave and Edge cleared every challenge asked of
+    /// them (measured 29 December 2026). The cache limit is there because the kept profile
     /// measured 161 MB on the owner's server after one run.
     /// </remarks>
     [Fact]
@@ -763,7 +872,7 @@ public sealed class OwnChromeTests : IDisposable
     /// put the browser on the owner's screen.
     /// </remarks>
     [Fact]
-    public async Task EveryPageIsOneNoWindowShows()
+    public async Task NoPageThatIsSentAnywhereIsInAWindow()
     {
         FakeChrome chrome = new();
         await using OwnChromeTabs tabs = Tabs(chrome);
@@ -771,65 +880,49 @@ public sealed class OwnChromeTests : IDisposable
         await Open(tabs, Listing);
         await Open(tabs, Elsewhere);
 
-        List<JsonElement> made = [.. chrome.Commands.Where(one => Method(one) == "Target.createTarget")];
+        // The one that makes the others possible, and one for each host.
+        Assert.Equal(3, chrome.Pages.Count);
+        Assert.DoesNotContain(true, chrome.Pages.Values);
 
-        Assert.Equal(3, made.Count);
-        Assert.All(made, one => Assert.True(one.GetProperty("params").GetProperty("hidden").GetBoolean()));
+        List<string> asked = [.. chrome.Commands.Select(Method)];
+
+        Assert.True(asked.IndexOf("Target.disposeBrowserContext") < asked.IndexOf("Page.navigate"));
     }
 
-    /// <remarks>Brave refused for 7.2 seconds after it had opened its control channel (29 December 2026).</remarks>
+    /// <remarks>The one page that has a window, for as long as it takes to make the first without.</remarks>
     [Fact]
-    public async Task ABrowserStillComingUpIsAskedForAHiddenPageAgain()
+    public async Task TheFirstPageStandsOffTheScreen()
     {
-        FakeChrome chrome = new() { HiddenNotYet = 3 };
+        FakeChrome chrome = new();
         await using OwnChromeTabs tabs = Tabs(chrome);
 
-        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+        await Open(tabs, Listing);
 
-        Assert.DoesNotContain("about:blank", Assert.Single(chrome.Spawned).Arguments);
+        JsonElement first = chrome.Commands.First(one => Method(one) == "Target.createTarget").GetProperty("params");
+
+        Assert.Equal("about:blank", first.GetProperty("url").GetString());
+        Assert.Equal(-32000, first.GetProperty("left").GetInt32());
+        Assert.Equal(-32000, first.GetProperty("top").GetInt32());
+        Assert.True(first.GetProperty("background").GetBoolean());
+
+        // A private window, which is the one kind that never brings the last pages back.
+        Assert.Equal("private", first.GetProperty("browserContextId").GetString());
     }
 
+    /// <remarks>After a run closed its pages, and after an idle close, the next page must be possible again.</remarks>
     [Fact]
-    public async Task ABrowserThatNeverTakesAHiddenPageIsStartedAgainWithAWindowOffTheScreen()
+    public async Task TheNextRunsBrowserHasNoWindowEither()
     {
-        FakeTimeProvider clock = new();
-        FakeChrome chrome = new() { NeedsAWindow = true };
-        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome);
 
-        Task<IBrowserTab> opening = Open(tabs, Listing);
-        await Until(() =>
-        {
-            clock.Advance(TimeSpan.FromSeconds(1));
-
-            return opening.IsCompleted;
-        });
-        await opening;
+        await Open(tabs, Listing);
+        await tabs.CloseAllAsync(CancellationToken.None);
+        await Open(tabs, Listing);
 
         Assert.Equal(2, chrome.Spawned.Count);
-        Assert.True(chrome.Handles[0].Disposed);
-        AssertHasAWindowOffTheScreen(chrome.Spawned[1].Arguments);
-
-        // Known from then on: the wait is not sat out again at the next start.
-        await tabs.CloseAllAsync(CancellationToken.None);
-        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
-
-        Assert.Equal(3, chrome.Spawned.Count);
-        AssertHasAWindowOffTheScreen(chrome.Spawned[2].Arguments);
-    }
-
-    /// <remarks>Edge 159 refused for as long as it was asked, in three ways of starting it (29 December 2026).</remarks>
-    [Theory]
-    [InlineData("msedge.exe")]
-    [InlineData("microsoft-edge")]
-    [InlineData("microsoft-edge-stable")]
-    public async Task EdgeIsGivenItsWindowAtOnce(string program)
-    {
-        FakeChrome chrome = new() { NeedsAWindow = true };
-        await using OwnChromeTabs tabs = Tabs(chrome, program: program);
-
-        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
-
-        AssertHasAWindowOffTheScreen(Assert.Single(chrome.Spawned).Arguments);
+        Assert.Equal(2, chrome.Pages.Count);
+        Assert.DoesNotContain(true, chrome.Pages.Values);
     }
 
     /// <remarks>
@@ -852,13 +945,6 @@ public sealed class OwnChromeTests : IDisposable
 
         Assert.False(Directory.Exists(Path.Combine(kept, "Sessions")));
         Assert.True(File.Exists(Path.Combine(kept, "Network", "Cookies")));
-    }
-
-    private static void AssertHasAWindowOffTheScreen(IReadOnlyList<string> arguments)
-    {
-        Assert.Contains("--window-position=-32000,-32000", arguments);
-        Assert.DoesNotContain("--no-startup-window", arguments);
-        Assert.Equal("about:blank", arguments[^1]);
     }
 
     private static int Closes(FakeChrome chrome)

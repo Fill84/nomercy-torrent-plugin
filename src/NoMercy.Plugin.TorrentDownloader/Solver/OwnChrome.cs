@@ -20,10 +20,8 @@ namespace NoMercy.Plugin.TorrentDownloader.Solver;
 /// </para>
 /// <para>
 /// So the port is named, never 0. It is not headless, and it is started without a window: its pages are ones
-/// no window shows, so there is nothing on the screen or the taskbar (measured 29 December 2026). Edge takes no
-/// such page unless it has a window, so it gets one placed off the screen, and so does any browser that turns
-/// out to need it. A start that failed is not tried again until the run ends, or every host would wait out the
-/// same dead Chrome.
+/// no window shows, so nothing stays on the screen or the taskbar (measured 29 December 2026). A start that
+/// failed is not tried again until the run ends, or every host would wait out the same dead Chrome.
 /// </para>
 /// <para>
 /// Where its control channel is, Chrome is asked on the port it was given: <c>/json/version</c> on the
@@ -55,17 +53,18 @@ internal sealed class OwnChrome(
     /// <summary>How long an answer on the port waits for that line before it is used without it.</summary>
     private static readonly TimeSpan LineGrace = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long a browser whose process ended with code 0 may take to answer as another process.</summary>
+    /// <remarks>
+    /// Edge starts itself again: the process that was started is gone within a second, and the new one has the
+    /// same arguments and so the same port (measured 29 December 2026, on nine starts of nine).
+    /// </remarks>
+    private static readonly TimeSpan StartsAgainGrace = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long such a browser is given to let go of its profile once its channel has closed.</summary>
+    private static readonly TimeSpan LetsGoAfter = TimeSpan.FromSeconds(1);
+
     /// <summary>How long one question on the port may take before it counts as not yet answered.</summary>
     private static readonly TimeSpan AskTimeout = TimeSpan.FromSeconds(2);
-
-    /// <summary>
-    /// How long a browser started without a window is asked for a page before it is given one. Brave took
-    /// 7.2 seconds once (measured 29 December 2026).
-    /// </summary>
-    private static readonly TimeSpan HiddenPageGrace = TimeSpan.FromSeconds(20);
-
-    /// <summary>The names Edge is started by.</summary>
-    private static readonly string[] Edge = ["msedge", "microsoft-edge", "microsoft-edge-stable", "Microsoft Edge"];
 
     /// <summary>For the loopback address only, so past any proxy the machine names.</summary>
     /// <remarks>No redirect is followed: the answer is the port's own or there is none.</remarks>
@@ -78,10 +77,7 @@ internal sealed class OwnChrome(
     private Started? _running;
     private Exception? _failed;
 
-    /// <summary>A browser was asked for a page without a window for the whole wait, and never gave one.</summary>
-    private bool _needsAWindow;
-
-    private sealed record Started(IPluginProcessHandle Handle, DevToolsClient Client);
+    private sealed record Started(IPluginProcessHandle Handle, DevToolsClient Client, int Port);
 
     /// <summary>The control channel of the running Chrome, starting one when there is none.</summary>
     /// <param name="binary">The name of the granted program, which the server resolves to the granted file.</param>
@@ -184,11 +180,11 @@ internal sealed class OwnChrome(
     /// <summary>
     /// The arguments measured clearing on 27 and 29 December 2026. The three switches after the size keep a
     /// page nobody can see from being slowed down, which matters on a locked server. The cache limit is 50 MB:
-    /// the kept profile measured 161 MB on the owner's server after one run. The place off the screen is given
-    /// without a window too, for a browser that opens one all the same, and "Restore pages?" is a window of its
-    /// own that Chrome puts on the screen after it was killed.
+    /// the kept profile measured 161 MB on the owner's server after one run. The place off the screen is for
+    /// the one page that has a window, for a moment, and "Restore pages?" is a window of its own that Chrome puts
+    /// on the screen after it was killed.
     /// </summary>
-    private static string[] Arguments(int port, string profile, bool window)
+    private static string[] Arguments(int port, string profile)
     {
         return
         [
@@ -205,7 +201,7 @@ internal sealed class OwnChrome(
             "--disable-renderer-backgrounding",
             "--disk-cache-size=52428800",
             "--hide-crash-restore-bubble",
-            window ? "about:blank" : "--no-startup-window",
+            "--no-startup-window",
         ];
     }
 
@@ -223,25 +219,6 @@ internal sealed class OwnChrome(
 
     private async Task<Started> StartAsync(string binary, CancellationToken ct)
     {
-        if (!_needsAWindow && !Edge.Contains(binary, StringComparer.OrdinalIgnoreCase))
-        {
-            if (await StartAsync(binary, window: false, ct) is Started unseen)
-            {
-                return unseen;
-            }
-
-            _needsAWindow = true;
-            logger.LogInformation(
-                "{Browser} opens no page without a window, so it is started with one, off the screen.",
-                binary);
-        }
-
-        return (await StartAsync(binary, window: true, ct))!;
-    }
-
-    /// <summary>One start. Null when the browser runs and will open no page without a window.</summary>
-    private async Task<Started?> StartAsync(string binary, bool window, CancellationToken ct)
-    {
         // Kept between runs: a kept profile keeps its cookies and needs no clearing up.
         string profile = Path.Combine(dataFolder, "chrome-profile");
         int port = FreePort();
@@ -249,13 +226,15 @@ internal sealed class OwnChrome(
         Directory.CreateDirectory(profile);
         ForgetLastPages(profile);
 
-        IPluginProcessHandle handle = await process().SpawnAsync(binary, Arguments(port, profile, window), ct: ct);
+        IPluginProcessHandle handle = await process().SpawnAsync(binary, Arguments(port, profile), ct: ct);
 
         // Both are read to their end, or Chrome blocks on a full pipe.
         Queue<string> lastWords = new();
         TaskCompletionSource<string> announced = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = DrainAsync(handle.StandardOutput, null);
         Task errors = DrainAsync(handle.StandardError, lastWords, announced);
+
+        bool closed = false;
 
         try
         {
@@ -267,17 +246,11 @@ internal sealed class OwnChrome(
             try
             {
                 await DenyDownloadsAsync(client, ct);
-
-                if (!window && !await TakesHiddenPagesAsync(client, ct))
-                {
-                    await client.DisposeAsync();
-                    await LetGoAsync(handle);
-
-                    return null;
-                }
+                await OpenUnseenAsync(client, ct);
             }
             catch
             {
+                closed = await AskToCloseAsync(handle, client);
                 await client.DisposeAsync();
 
                 throw;
@@ -285,10 +258,15 @@ internal sealed class OwnChrome(
 
             logger.LogDebug("Started a browser of the plugin's own, process {Id}.", handle.Id);
 
-            return new(handle, client);
+            return new(handle, client, port);
         }
         catch
         {
+            if (!closed)
+            {
+                await CloseAnotherProcessAsync(handle, port, stopTimeout);
+            }
+
             await LetGoAsync(handle);
 
             throw;
@@ -319,35 +297,39 @@ internal sealed class OwnChrome(
         }
     }
 
-    /// <summary>Whether the browser opens a page no window shows, asked until it does or the wait is over.</summary>
+    /// <summary>Opens the empty page no window shows that makes the others possible, and leaves no window behind.</summary>
     /// <remarks>
-    /// It refuses while it is still coming up, after its control channel is open. The page this makes stays,
-    /// empty, for as long as the browser runs: with no window it is what the browser has open.
+    /// <para>
+    /// Chrome makes such a page only while it has a page already (<c>TargetHandler::CreateTarget</c> of Chromium),
+    /// and started without a window it has none. So one is opened in a window off the screen and closed as soon
+    /// as the unseen page is there (how long it stood: <c>docs/07-solver.md</c>). The unseen page stays for as
+    /// long as the browser runs, because the next one needs it.
+    /// </para>
+    /// <para>
+    /// That first page is in a browser context of its own, a private window: an ordinary window is where Brave
+    /// puts the pages of the last time back, and then it stays (measured 29 December 2026).
+    /// </para>
     /// </remarks>
-    private async Task<bool> TakesHiddenPagesAsync(DevToolsClient client, CancellationToken ct)
+    private static async Task OpenUnseenAsync(DevToolsClient client, CancellationToken ct)
     {
-        DateTimeOffset giveUpAt = time.GetUtcNow() + HiddenPageGrace;
+        JsonElement made = await client.SendAsync("Target.createBrowserContext", null, null, ct);
+        string context = made.GetProperty("browserContextId").GetString()!;
 
-        while (true)
+        JsonObject offTheScreen = new()
         {
-            try
-            {
-                await client.SendAsync("Target.createTarget", HiddenPage(), null, ct);
+            ["browserContextId"] = context,
+            ["url"] = "about:blank",
+            ["newWindow"] = true,
+            ["background"] = true,
+            ["left"] = -32000,
+            ["top"] = -32000,
+            ["width"] = 1280,
+            ["height"] = 1024,
+        };
 
-                return true;
-            }
-            catch (DevToolsException refused)
-            {
-                if (time.GetUtcNow() >= giveUpAt)
-                {
-                    logger.LogDebug("No page without a window: {Reason}", refused.Message);
-
-                    return false;
-                }
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(250), time, ct);
-        }
+        await client.SendAsync("Target.createTarget", offTheScreen, null, ct);
+        await client.SendAsync("Target.createTarget", HiddenPage(), null, ct);
+        await client.SendAsync("Target.disposeBrowserContext", new() { ["browserContextId"] = context }, null, ct);
     }
 
     /// <summary>
@@ -376,6 +358,7 @@ internal sealed class OwnChrome(
         CancellationToken ct)
     {
         DateTimeOffset giveUpAt = time.GetUtcNow() + startTimeout;
+        DateTimeOffset? endedAt = null;
 
         while (true)
         {
@@ -410,6 +393,11 @@ internal sealed class OwnChrome(
             }
 
             if (handle.HasExited)
+            {
+                endedAt ??= time.GetUtcNow();
+            }
+
+            if (endedAt is DateTimeOffset ended && (handle.ExitCode != 0 || time.GetUtcNow() - ended >= StartsAgainGrace))
             {
                 // Its last lines may still be on their way out of the pipe.
                 await Task.WhenAny(errors, Task.Delay(TimeSpan.FromSeconds(2), time, ct));
@@ -522,17 +510,7 @@ internal sealed class OwnChrome(
 
         _running = null;
 
-        try
-        {
-            await running.Client
-                .SendAsync("Browser.close", null, null, CancellationToken.None)
-                .WaitAsync(stopTimeout, time);
-            await running.Handle.WaitForExitAsync().WaitAsync(stopTimeout, time);
-        }
-        catch (Exception slow)
-        {
-            logger.LogDebug("Chrome did not close when asked, so it is ended: {Reason}", slow.Message);
-        }
+        bool closed = await AskToCloseAsync(running.Handle, running.Client);
 
         try
         {
@@ -543,7 +521,87 @@ internal sealed class OwnChrome(
             logger.LogDebug("The control channel to Chrome did not close cleanly: {Reason}", gone.Message);
         }
 
+        if (!closed)
+        {
+            await CloseAnotherProcessAsync(running.Handle, running.Port, TimeSpan.Zero);
+        }
+
         await LetGoAsync(running.Handle);
+    }
+
+    /// <summary>Asks the browser to close and waits until it has, up to the limit. Whether it did. Never throws.</summary>
+    /// <remarks>
+    /// One that started itself again has no process here to wait for or to kill: its channel closing is what
+    /// says that it ended, just before it lets go of its profile.
+    /// </remarks>
+    private async Task<bool> AskToCloseAsync(IPluginProcessHandle handle, DevToolsClient client)
+    {
+        try
+        {
+            bool anotherProcess = handle.HasExited && !client.IsClosed;
+
+            await client
+                .SendAsync("Browser.close", null, null, CancellationToken.None)
+                .WaitAsync(stopTimeout, time);
+            await handle.WaitForExitAsync().WaitAsync(stopTimeout, time);
+
+            if (anotherProcess)
+            {
+                await client.Closed.WaitAsync(stopTimeout, time);
+                await Task.Delay(LetsGoAfter, time);
+            }
+
+            return true;
+        }
+        catch (Exception slow)
+        {
+            logger.LogDebug("Chrome did not close when asked, so it is ended: {Reason}", slow.Message);
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Closes a browser that started itself again and that nothing here is connected to, found on the port it
+    /// was given. Never throws, and takes no cancellation: a run that is stopped must not leave one behind.
+    /// </summary>
+    /// <param name="handle">The process that was started. One that still runs is killed instead.</param>
+    /// <param name="port">The port it was given.</param>
+    /// <param name="wait">How long to go on asking: one that is still coming up does not answer yet.</param>
+    private async Task CloseAnotherProcessAsync(IPluginProcessHandle handle, int port, TimeSpan wait)
+    {
+        try
+        {
+            if (!handle.HasExited || handle.ExitCode != 0)
+            {
+                return;
+            }
+
+            DateTimeOffset giveUpAt = time.GetUtcNow() + wait;
+            Uri? address;
+
+            while ((address = await (ask ?? AskChromeAsync)(port, CancellationToken.None).WaitAsync(stopTimeout, time)) is null
+                   && time.GetUtcNow() < giveUpAt)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(150), time);
+            }
+
+            if (address is null)
+            {
+                return;
+            }
+
+            IDevToolsSocket socket = await connect(OnThePort(address.OriginalString, port), CancellationToken.None)
+                .WaitAsync(stopTimeout, time);
+            DevToolsClient client = new(socket, time);
+
+            await AskToCloseAsync(handle, client);
+            await client.DisposeAsync();
+        }
+        catch (Exception unreachable)
+        {
+            logger.LogDebug("No other process of the browser could be closed: {Reason}", unreachable.Message);
+        }
     }
 
     /// <summary>Kills what still runs and hands the handle back. A process already gone is not a fault.</summary>

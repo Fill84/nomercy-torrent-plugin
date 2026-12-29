@@ -67,9 +67,10 @@ an API key never appears in a page, a log or an error.
 ## Sites behind a challenge
 
 Some indexers sit behind Cloudflare. When a run starts, every site that really challenges is solved at
-once in a single browser kept off the screen, the cookies are kept, and the browser is closed; the run
+once in a single browser without a window, the cookies are kept, and the browser is closed; the run
 then asks everything over plain HTTP. A challenge that turns up halfway through a run opens the browser,
-is solved, and the browser closes again. No window is ever shown on anybody's screen.
+is solved, and the browser closes again. Nothing stays on anybody's screen: each start of the browser has
+one empty page off the screen, for a moment.
 
 That is a browser of the Chrome family (Chrome, Edge, Brave, Chromium) installed on the server. The plugin asks for it, and the owner approves it once on the
 plugin's page in the server's dashboard.
