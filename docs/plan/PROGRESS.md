@@ -5,15 +5,16 @@ Read this first, update it last. Nothing else decides what happens next.
 ## Current
 
 **29 December 2026: the plugin's browser has no window any more, and no longer opens the pages of the last
-time again. Built and measured on `fix/browser-without-a-window`; no version carries it yet.** The owner saw
+time again. Released as 0.8.9 on the owner's word that day.** The owner saw
 the browser on beast-unit's screen, full of tabs, and could close it.
 
 - **The tabs:** Brave opens all pages of the last time at every start. Read on beast-unit: hundreds of them,
   and since 28 December 16:00 UTC the browser no longer answered, so TorrentBay, TorrentDownloads and 1337x
   were hardly read (`docs/10-known-failures.md` D10). 0.8.6 to 0.8.8 have this wherever Brave is used.
-- **The window** (D9): Chrome and Brave now run without one. Edge cannot, and comes after Brave.
+- **The window** (D9): Chrome, Brave and Edge now run without one.
+- **Found on the way:** Edge starts itself again as another process, which was read as a browser gone (D11).
 - **Measured** with the shipped code against real challenges: `docs/07-solver.md` § No window on the screen.
-- **Still to see:** the first run on beast-unit with a version that carries it.
+- **Still to do:** the Marketplace upload, and then the first run on beast-unit read from its own record.
 
 **27 December 2026: `S18` — challenges are solved in a Chrome the plugin starts itself, and three sources
 are read again without a browser. On the owner's word that day: it is solved from the plugin, not asked of
