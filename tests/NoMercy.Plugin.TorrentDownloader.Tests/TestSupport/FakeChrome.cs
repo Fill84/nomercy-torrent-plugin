@@ -54,6 +54,14 @@ public sealed class FakeChrome : IPluginProcess
     /// <summary>Chrome answers the rule against downloads with an error.</summary>
     public bool RefusesDownloadRule { get; init; }
 
+    /// <summary>How often a page without a window is refused first, as by a browser still coming up.</summary>
+    public int HiddenNotYet { get; init; }
+
+    /// <summary>A page without a window is refused unless the browser was started with one, as Edge does.</summary>
+    public bool NeedsAWindow { get; init; }
+
+    private int _hiddenAsked;
+
     /// <summary>Thrown by the spawn: the server refusing the capability.</summary>
     public PluginRefusedException? Refuses { get; set; }
 
@@ -158,6 +166,15 @@ public sealed class FakeChrome : IPluginProcess
         if (method == "Browser.setDownloadBehavior" && RefusesDownloadRule)
         {
             socket.Push($$$"""{"id":{{{id}}},"error":{"code":-32601,"message":"'Browser.setDownloadBehavior' wasn't found"}}""");
+
+            return;
+        }
+
+        if (method == "Target.createTarget"
+            && Spawned[^1].Arguments.Contains("--no-startup-window")
+            && (NeedsAWindow || ++_hiddenAsked <= HiddenNotYet))
+        {
+            socket.Push($$$"""{"id":{{{id}}},"error":{"code":-32000,"message":"Hidden target can be created only when remote debugging is enabled"}}""");
 
             return;
         }

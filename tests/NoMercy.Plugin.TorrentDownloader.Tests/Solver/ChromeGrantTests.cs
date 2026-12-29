@@ -252,7 +252,7 @@ public sealed class ChromeGrantTests : IDisposable
         Assert.Empty(grants.Requested);
     }
 
-    /// <remarks>Chrome, Edge, Brave, Chromium, and the old download last.</remarks>
+    /// <remarks>Chrome, Brave, Edge, Chromium, and the old download last: Edge is the one that needs a window.</remarks>
     [Fact]
     public async Task AmongSeveralGrantedTheOrderOfTheFamiliesDecides()
     {
@@ -260,8 +260,8 @@ public sealed class ChromeGrantTests : IDisposable
         [
             Installed("browser", "old", "chrome.exe"),
             Installed("LOCALAPPDATA", "Chromium", "Application", "chrome.exe"),
-            Installed(BraveAt),
             Installed(EdgeAt),
+            Installed(BraveAt),
             Installed(ChromeAt),
         ];
 
@@ -334,7 +334,7 @@ public sealed class ChromeGrantTests : IDisposable
     }
 
     [Fact]
-    public void TheWindowsListIsChromeEdgeBraveChromium()
+    public void TheWindowsListIsChromeBraveEdgeChromium()
     {
         string At(params string[] parts) => Path.Combine([_folder, .. parts]);
 
@@ -343,11 +343,11 @@ public sealed class ChromeGrantTests : IDisposable
                 At("ProgramFiles", "Google", "Chrome", "Application", "chrome.exe"),
                 At("ProgramFiles(x86)", "Google", "Chrome", "Application", "chrome.exe"),
                 At("LOCALAPPDATA", "Google", "Chrome", "Application", "chrome.exe"),
-                At("ProgramFiles(x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
-                At("ProgramFiles", "Microsoft", "Edge", "Application", "msedge.exe"),
                 At("ProgramFiles", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
                 At("ProgramFiles(x86)", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
                 At("LOCALAPPDATA", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                At("ProgramFiles(x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
+                At("ProgramFiles", "Microsoft", "Edge", "Application", "msedge.exe"),
                 At("LOCALAPPDATA", "Chromium", "Application", "chrome.exe"),
             ],
             ChromeLocations.OnWindows(name => Path.Combine(_folder, name), _folder));
@@ -362,17 +362,17 @@ public sealed class ChromeGrantTests : IDisposable
                 "/usr/bin/google-chrome-stable",
                 "/usr/bin/chromium",
                 "/usr/bin/chromium-browser",
-                "/usr/bin/microsoft-edge",
-                "/usr/bin/microsoft-edge-stable",
                 "/usr/bin/brave-browser",
                 "/usr/bin/brave-browser-stable",
+                "/usr/bin/microsoft-edge",
+                "/usr/bin/microsoft-edge-stable",
             ],
             ChromeLocations.OnLinux(_folder));
         Assert.Equal(
             [
                 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
                 "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
                 "/Applications/Chromium.app/Contents/MacOS/Chromium",
             ],
             ChromeLocations.OnMacOs());

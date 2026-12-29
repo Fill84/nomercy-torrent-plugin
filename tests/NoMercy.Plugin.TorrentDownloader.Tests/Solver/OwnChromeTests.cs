@@ -29,9 +29,10 @@ public sealed class OwnChromeTests : IDisposable
         TimeSpan? stopTimeout = null,
         TimeSpan? startTimeout = null,
         bool askItself = false,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        string program = "chrome.exe")
     {
-        string binary = Path.Combine(_folder, "installed", "chrome.exe");
+        string binary = Path.Combine(_folder, "installed", program);
         Directory.CreateDirectory(Path.GetDirectoryName(binary)!);
         File.WriteAllText(binary, string.Empty);
 
@@ -73,7 +74,7 @@ public sealed class OwnChromeTests : IDisposable
     /// (<c>docs/10-known-failures.md</c> D5).
     /// </remarks>
     [Fact]
-    public async Task ChromeIsStartedOnANamedPortOffTheScreenAndNeverHeadlessOrAutomated()
+    public async Task ChromeIsStartedOnANamedPortWithoutAWindowAndNeverHeadlessOrAutomated()
     {
         FakeChrome chrome = new();
         await using OwnChromeTabs tabs = Tabs(chrome);
@@ -95,7 +96,8 @@ public sealed class OwnChromeTests : IDisposable
         Assert.Contains("--disable-background-mode", arguments);
         Assert.Contains("--no-first-run", arguments);
         Assert.Contains("--no-default-browser-check", arguments);
-        Assert.Equal("about:blank", arguments[^1]);
+        Assert.Contains("--no-startup-window", arguments);
+        Assert.DoesNotContain("about:blank", arguments);
         Assert.DoesNotContain(arguments, one => one.StartsWith("--headless", StringComparison.Ordinal));
         Assert.DoesNotContain("--enable-automation", arguments);
         Assert.Equal(new Uri($"ws://127.0.0.1:{number}/devtools/browser/the-browser"), Assert.Single(chrome.Connected));
@@ -167,7 +169,7 @@ public sealed class OwnChromeTests : IDisposable
         await Open(tabs, Listing);
 
         Assert.Single(chrome.Spawned);
-        Assert.Equal(2, chrome.Commands.Count(one => Method(one) == "Target.createTarget"));
+        Assert.Equal(2, chrome.Commands.Count(one => Method(one) == "Target.attachToTarget"));
     }
 
     [Fact]
@@ -180,12 +182,12 @@ public sealed class OwnChromeTests : IDisposable
 
         List<JsonElement> commands = [.. chrome.Commands];
         Assert.Equal(
-            ["Browser.setDownloadBehavior", "Target.createTarget", "Target.attachToTarget", "Page.navigate", "Runtime.evaluate"],
+            ["Browser.setDownloadBehavior", "Target.createTarget", "Target.createTarget", "Target.attachToTarget", "Page.navigate", "Runtime.evaluate"],
             commands.Select(Method));
-        commands.RemoveAt(0);
+        commands.RemoveRange(0, 2);
         Assert.True(commands[1].GetProperty("params").GetProperty("flatten").GetBoolean());
         Assert.Equal(Listing.AbsoluteUri, commands[2].GetProperty("params").GetProperty("url").GetString());
-        Assert.Equal("session-3", commands[2].GetProperty("sessionId").GetString());
+        Assert.Equal("session-4", commands[2].GetProperty("sessionId").GetString());
         Assert.Equal(OwnChromeTabs.ReadyExpression, commands[3].GetProperty("params").GetProperty("expression").GetString());
     }
 
@@ -464,11 +466,12 @@ public sealed class OwnChromeTests : IDisposable
     }
 
     /// <remarks>
-    /// The list is compared whole: each switch in it was measured clearing a challenge, and the cache limit
-    /// is the one added since. The kept profile measured 161 MB on the owner's server after one run.
+    /// The list is compared whole: started with it, Chrome and Brave cleared every challenge asked of them with
+    /// no window on the desktop (measured 29 December 2026). The cache limit is there because the kept profile
+    /// measured 161 MB on the owner's server after one run.
     /// </remarks>
     [Fact]
-    public async Task TheDiskCacheHasALimitAndNothingElseInTheArgumentsChanged()
+    public async Task TheArgumentsAreExactlyTheMeasuredOnes()
     {
         FakeChrome chrome = new();
         await using OwnChromeTabs tabs = Tabs(chrome);
@@ -489,7 +492,8 @@ public sealed class OwnChromeTests : IDisposable
                 "--disable-backgrounding-occluded-windows",
                 "--disable-renderer-backgrounding",
                 "--disk-cache-size=52428800",
-                "about:blank",
+                "--hide-crash-restore-bubble",
+                "--no-startup-window",
             ],
             Assert.Single(chrome.Spawned).Arguments);
     }
@@ -752,6 +756,109 @@ public sealed class OwnChromeTests : IDisposable
 
         Assert.Contains("and not at ws://127.0.0.1:", refused.Message, StringComparison.Ordinal);
         Assert.Empty(chrome.Connected);
+    }
+
+    /// <remarks>
+    /// <c>docs/10-known-failures.md</c> D9: a page in a window has a button on the taskbar, and one click on it
+    /// put the browser on the owner's screen.
+    /// </remarks>
+    [Fact]
+    public async Task EveryPageIsOneNoWindowShows()
+    {
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing);
+        await Open(tabs, Elsewhere);
+
+        List<JsonElement> made = [.. chrome.Commands.Where(one => Method(one) == "Target.createTarget")];
+
+        Assert.Equal(3, made.Count);
+        Assert.All(made, one => Assert.True(one.GetProperty("params").GetProperty("hidden").GetBoolean()));
+    }
+
+    /// <remarks>Brave refused for 7.2 seconds after it had opened its control channel (29 December 2026).</remarks>
+    [Fact]
+    public async Task ABrowserStillComingUpIsAskedForAHiddenPageAgain()
+    {
+        FakeChrome chrome = new() { HiddenNotYet = 3 };
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.DoesNotContain("about:blank", Assert.Single(chrome.Spawned).Arguments);
+    }
+
+    [Fact]
+    public async Task ABrowserThatNeverTakesAHiddenPageIsStartedAgainWithAWindowOffTheScreen()
+    {
+        FakeTimeProvider clock = new();
+        FakeChrome chrome = new() { NeedsAWindow = true };
+        await using OwnChromeTabs tabs = Tabs(chrome, time: clock);
+
+        Task<IBrowserTab> opening = Open(tabs, Listing);
+        await Until(() =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+
+            return opening.IsCompleted;
+        });
+        await opening;
+
+        Assert.Equal(2, chrome.Spawned.Count);
+        Assert.True(chrome.Handles[0].Disposed);
+        AssertHasAWindowOffTheScreen(chrome.Spawned[1].Arguments);
+
+        // Known from then on: the wait is not sat out again at the next start.
+        await tabs.CloseAllAsync(CancellationToken.None);
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(3, chrome.Spawned.Count);
+        AssertHasAWindowOffTheScreen(chrome.Spawned[2].Arguments);
+    }
+
+    /// <remarks>Edge 159 refused for as long as it was asked, in three ways of starting it (29 December 2026).</remarks>
+    [Theory]
+    [InlineData("msedge.exe")]
+    [InlineData("microsoft-edge")]
+    [InlineData("microsoft-edge-stable")]
+    public async Task EdgeIsGivenItsWindowAtOnce(string program)
+    {
+        FakeChrome chrome = new() { NeedsAWindow = true };
+        await using OwnChromeTabs tabs = Tabs(chrome, program: program);
+
+        await Open(tabs, Listing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        AssertHasAWindowOffTheScreen(Assert.Single(chrome.Spawned).Arguments);
+    }
+
+    /// <remarks>
+    /// <c>docs/10-known-failures.md</c> D10: Brave opens every page of the last time again, so each start added
+    /// to them until the browser no longer answered.
+    /// </remarks>
+    [Fact]
+    public async Task ThePagesOfTheLastTimeAreForgottenBeforeAStartAndTheCookiesAreNot()
+    {
+        string kept = Path.Combine(_folder, "chrome-profile", "Default");
+        Directory.CreateDirectory(Path.Combine(kept, "Sessions"));
+        Directory.CreateDirectory(Path.Combine(kept, "Network"));
+        await File.WriteAllTextAsync(Path.Combine(kept, "Sessions", "Tabs_1"), "pages");
+        await File.WriteAllTextAsync(Path.Combine(kept, "Network", "Cookies"), "cookies");
+
+        FakeChrome chrome = new();
+        await using OwnChromeTabs tabs = Tabs(chrome);
+
+        await Open(tabs, Listing);
+
+        Assert.False(Directory.Exists(Path.Combine(kept, "Sessions")));
+        Assert.True(File.Exists(Path.Combine(kept, "Network", "Cookies")));
+    }
+
+    private static void AssertHasAWindowOffTheScreen(IReadOnlyList<string> arguments)
+    {
+        Assert.Contains("--window-position=-32000,-32000", arguments);
+        Assert.DoesNotContain("--no-startup-window", arguments);
+        Assert.Equal("about:blank", arguments[^1]);
     }
 
     private static int Closes(FakeChrome chrome)

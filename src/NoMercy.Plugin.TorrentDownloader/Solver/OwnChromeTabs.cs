@@ -379,7 +379,7 @@ internal sealed class OwnChromeTab(
             return client;
         }
 
-        JsonElement created = await client.SendAsync("Target.createTarget", new() { ["url"] = "about:blank" }, null, ct);
+        JsonElement created = await client.SendAsync("Target.createTarget", OwnChrome.HiddenPage(), null, ct);
         _target = created.GetProperty("targetId").GetString();
 
         JsonElement attached = await client.SendAsync(

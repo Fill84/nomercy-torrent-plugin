@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using NoMercy.Plugin.TorrentDownloader.Solver.DevTools;
 using NoMercy.PluginSdk.Abstractions;
@@ -18,9 +19,11 @@ namespace NoMercy.Plugin.TorrentDownloader.Solver;
 /// is automated, and no challenge clears (measured 27 December 2026, <c>docs/07-solver.md</c>).
 /// </para>
 /// <para>
-/// So the port is named, never 0. It is a real window, not headless, placed off the screen: the server can
-/// hide no window for a program a plugin starts. A start that failed is not tried again until the run ends,
-/// or every host would wait out the same dead Chrome.
+/// So the port is named, never 0. It is not headless, and it is started without a window: its pages are ones
+/// no window shows, so there is nothing on the screen or the taskbar (measured 29 December 2026). Edge takes no
+/// such page unless it has a window, so it gets one placed off the screen, and so does any browser that turns
+/// out to need it. A start that failed is not tried again until the run ends, or every host would wait out the
+/// same dead Chrome.
 /// </para>
 /// <para>
 /// Where its control channel is, Chrome is asked on the port it was given: <c>/json/version</c> on the
@@ -55,6 +58,15 @@ internal sealed class OwnChrome(
     /// <summary>How long one question on the port may take before it counts as not yet answered.</summary>
     private static readonly TimeSpan AskTimeout = TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// How long a browser started without a window is asked for a page before it is given one. Brave took
+    /// 7.2 seconds once (measured 29 December 2026).
+    /// </summary>
+    private static readonly TimeSpan HiddenPageGrace = TimeSpan.FromSeconds(20);
+
+    /// <summary>The names Edge is started by.</summary>
+    private static readonly string[] Edge = ["msedge", "microsoft-edge", "microsoft-edge-stable", "Microsoft Edge"];
+
     /// <summary>For the loopback address only, so past any proxy the machine names.</summary>
     /// <remarks>No redirect is followed: the answer is the port's own or there is none.</remarks>
     private readonly HttpClient _asking = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
@@ -65,6 +77,9 @@ internal sealed class OwnChrome(
     private readonly SemaphoreSlim _turn = new(1, 1);
     private Started? _running;
     private Exception? _failed;
+
+    /// <summary>A browser was asked for a page without a window for the whole wait, and never gave one.</summary>
+    private bool _needsAWindow;
 
     private sealed record Started(IPluginProcessHandle Handle, DevToolsClient Client);
 
@@ -160,12 +175,20 @@ internal sealed class OwnChrome(
         _asking.Dispose();
     }
 
+    /// <summary>What a page is made with: one that no window shows.</summary>
+    internal static JsonObject HiddenPage()
+    {
+        return new() { ["url"] = "about:blank", ["hidden"] = true };
+    }
+
     /// <summary>
-    /// The arguments measured clearing on 27 December 2026. The last three switches keep a window nobody can
-    /// see from being slowed down, which matters on a locked server. The cache limit, 50 MB, is newer: the
-    /// kept profile measured 161 MB on the owner's server after one run.
+    /// The arguments measured clearing on 27 and 29 December 2026. The three switches after the size keep a
+    /// page nobody can see from being slowed down, which matters on a locked server. The cache limit is 50 MB:
+    /// the kept profile measured 161 MB on the owner's server after one run. The place off the screen is given
+    /// without a window too, for a browser that opens one all the same, and "Restore pages?" is a window of its
+    /// own that Chrome puts on the screen after it was killed.
     /// </summary>
-    private static string[] Arguments(int port, string profile)
+    private static string[] Arguments(int port, string profile, bool window)
     {
         return
         [
@@ -181,7 +204,8 @@ internal sealed class OwnChrome(
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
             "--disk-cache-size=52428800",
-            "about:blank",
+            "--hide-crash-restore-bubble",
+            window ? "about:blank" : "--no-startup-window",
         ];
     }
 
@@ -199,13 +223,33 @@ internal sealed class OwnChrome(
 
     private async Task<Started> StartAsync(string binary, CancellationToken ct)
     {
+        if (!_needsAWindow && !Edge.Contains(binary, StringComparer.OrdinalIgnoreCase))
+        {
+            if (await StartAsync(binary, window: false, ct) is Started unseen)
+            {
+                return unseen;
+            }
+
+            _needsAWindow = true;
+            logger.LogInformation(
+                "{Browser} opens no page without a window, so it is started with one, off the screen.",
+                binary);
+        }
+
+        return (await StartAsync(binary, window: true, ct))!;
+    }
+
+    /// <summary>One start. Null when the browser runs and will open no page without a window.</summary>
+    private async Task<Started?> StartAsync(string binary, bool window, CancellationToken ct)
+    {
         // Kept between runs: a kept profile keeps its cookies and needs no clearing up.
         string profile = Path.Combine(dataFolder, "chrome-profile");
         int port = FreePort();
 
         Directory.CreateDirectory(profile);
+        ForgetLastPages(profile);
 
-        IPluginProcessHandle handle = await process().SpawnAsync(binary, Arguments(port, profile), ct: ct);
+        IPluginProcessHandle handle = await process().SpawnAsync(binary, Arguments(port, profile, window), ct: ct);
 
         // Both are read to their end, or Chrome blocks on a full pipe.
         Queue<string> lastWords = new();
@@ -223,6 +267,14 @@ internal sealed class OwnChrome(
             try
             {
                 await DenyDownloadsAsync(client, ct);
+
+                if (!window && !await TakesHiddenPagesAsync(client, ct))
+                {
+                    await client.DisposeAsync();
+                    await LetGoAsync(handle);
+
+                    return null;
+                }
             }
             catch
             {
@@ -240,6 +292,61 @@ internal sealed class OwnChrome(
             await LetGoAsync(handle);
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Takes away the browser's list of the pages it had open. The cookies are kept elsewhere and stay.
+    /// </summary>
+    /// <remarks>
+    /// Brave opens them all again at a start, and the plugin adds its own: 4, 8, 12 pages in three starts here,
+    /// and hundreds on the owner's server, until it no longer answered (29 December 2026).
+    /// </remarks>
+    private void ForgetLastPages(string profile)
+    {
+        string pages = Path.Combine(profile, "Default", "Sessions");
+
+        try
+        {
+            if (Directory.Exists(pages))
+            {
+                Directory.Delete(pages, recursive: true);
+            }
+        }
+        catch (Exception kept) when (kept is IOException or UnauthorizedAccessException)
+        {
+            logger.LogDebug("The browser's list of its last pages could not be removed: {Reason}", kept.Message);
+        }
+    }
+
+    /// <summary>Whether the browser opens a page no window shows, asked until it does or the wait is over.</summary>
+    /// <remarks>
+    /// It refuses while it is still coming up, after its control channel is open. The page this makes stays,
+    /// empty, for as long as the browser runs: with no window it is what the browser has open.
+    /// </remarks>
+    private async Task<bool> TakesHiddenPagesAsync(DevToolsClient client, CancellationToken ct)
+    {
+        DateTimeOffset giveUpAt = time.GetUtcNow() + HiddenPageGrace;
+
+        while (true)
+        {
+            try
+            {
+                await client.SendAsync("Target.createTarget", HiddenPage(), null, ct);
+
+                return true;
+            }
+            catch (DevToolsException refused)
+            {
+                if (time.GetUtcNow() >= giveUpAt)
+                {
+                    logger.LogDebug("No page without a window: {Reason}", refused.Message);
+
+                    return false;
+                }
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(250), time, ct);
         }
     }
 
